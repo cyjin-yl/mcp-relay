@@ -1,6 +1,6 @@
 {
-  "bundle_url": "https://relay.cyjin.dev/updates/device/candidates/ca85c699a5c84d720cc6d3c32ec9b0b3bb6e1a4655b051aeb8576ff1b5d9c6f2/cli.cjs",
-  "bundle_sha256": "ca85c699a5c84d720cc6d3c32ec9b0b3bb6e1a4655b051aeb8576ff1b5d9c6f2",
-  "harness_url": "https://relay.cyjin.dev/updates/device/candidates/ca85c699a5c84d720cc6d3c32ec9b0b3bb6e1a4655b051aeb8576ff1b5d9c6f2/computer-native-smoke-a94d9512a53ad3004062191b1d5309e2852fbe39cb6a60b6582612ead1c33be8.cjs",
+  "bundle_url": "https://relay.cyjin.dev/updates/device/candidates/dd62a48a0edc775ccafec741d0b3bdc59b36193a95b5d2f68cf8e2d338c84685/cli.cjs",
+  "bundle_sha256": "dd62a48a0edc775ccafec741d0b3bdc59b36193a95b5d2f68cf8e2d338c84685",
+  "harness_url": "https://relay.cyjin.dev/updates/device/candidates/dd62a48a0edc775ccafec741d0b3bdc59b36193a95b5d2f68cf8e2d338c84685/computer-native-smoke-a94d9512a53ad3004062191b1d5309e2852fbe39cb6a60b6582612ead1c33be8.cjs",
   "harness_sha256": "a94d9512a53ad3004062191b1d5309e2852fbe39cb6a60b6582612ead1c33be8"
 }
