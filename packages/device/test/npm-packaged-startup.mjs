@@ -13,8 +13,8 @@ import { WebSocketServer } from "ws";
 
 const bin = resolve(process.argv[2]);
 const bundle = realpathSync(resolve(process.argv[3]));
-const runtimeVersion = "0.1.11";
-const expectedSha256 = "8b64aba92d8e72e254c4aac0707beb32a09bad4adfe174151fa6d71c0bcab15f";
+const runtimeVersion = "0.1.13";
+const expectedSha256 = "ca85c699a5c84d720cc6d3c32ec9b0b3bb6e1a4655b051aeb8576ff1b5d9c6f2";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 assert.equal(digest(readFileSync(bundle)), expectedSha256, "Use the unchanged official runtime");
 const temporary = mkdtempSync(join(tmpdir(), "relay npm 启动 space-"));
