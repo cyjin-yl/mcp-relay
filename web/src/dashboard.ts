@@ -16,6 +16,7 @@ import { apiKeysPanel } from './keys'
 import { friendlyError, type Notice, type NoticeKind } from './notice'
 import { brand, renderLogin, renderPending } from './screens'
 import { mcpEndpoint } from './snippets'
+import { createShareManager } from './shares'
 import {
   closeDialog,
   copyText,
@@ -339,10 +340,20 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
 
   const keysPanel = apiKeysPanel({ notify: announce, handleError })
 
+  const sharesManager = createShareManager({
+    announce,
+    onError: handleError,
+    refreshDevices,
+    onChange: () => {
+      void refreshAudit()
+    },
+  })
+
   const tabsRoot = proto('proto-ui-shadcn-tabs-root', { defaultValue: 'devices' }, { class: 'tabs-root' })
   const tabsList = el('proto-ui-shadcn-tabs-list')
   tabsList.append(
     proto('proto-ui-shadcn-tabs-trigger', { value: 'devices' }, {}, '设备'),
+    proto('proto-ui-shadcn-tabs-trigger', { value: 'shares' }, {}, '临时分享'),
     proto('proto-ui-shadcn-tabs-trigger', { value: 'keys' }, {}, 'API Keys'),
     proto('proto-ui-shadcn-tabs-trigger', { value: 'audit' }, {}, '审计'),
   )
@@ -353,6 +364,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
   tabsRoot.append(
     tabsList,
     proto('proto-ui-shadcn-tabs-content', { value: 'devices' }, { class: 'tab-panel' }, devicesCard),
+    proto('proto-ui-shadcn-tabs-content', { value: 'shares' }, { class: 'tab-panel' }, sharesManager.element),
     proto('proto-ui-shadcn-tabs-content', { value: 'keys' }, { class: 'tab-panel' }, keysPanel),
     proto('proto-ui-shadcn-tabs-content', { value: 'audit' }, { class: 'tab-panel' }, auditCard),
   )
@@ -389,7 +401,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
             'div',
             {},
             el('h1', {}, '控制台'),
-            el('p', { class: 'muted' }, '管理设备、API Key、配对码和工具调用审计。'),
+            el('p', { class: 'muted' }, '管理设备、临时分享、API Key、配对码和工具调用审计。'),
           ),
           connectionHelpDialog(),
         ),
@@ -400,7 +412,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
   )
   document.title = '控制台 · mcp-relay'
 
-  void Promise.all([refreshDevices(), refreshAudit()])
+  void Promise.all([refreshDevices(), refreshAudit(), sharesManager.refresh()])
 
   function revokeDialog(device: Device): HTMLElement {
     const dialog = el('proto-ui-shadcn-dialog-root', { class: 'dialog-inline' })
@@ -433,7 +445,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
           await revokeDevice(device.id)
           closeDialog(dialog)
           announce(`已撤销 ${device.name}。`, 'success')
-          await Promise.all([refreshDevices(), refreshAudit()])
+          await Promise.all([refreshDevices(), refreshAudit(), sharesManager.refresh()])
         } catch (error) {
           handleError(error)
         }
@@ -556,7 +568,9 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
     try {
       devices = await fetchDevices()
       renderDeviceRows()
+      sharesManager.setDevices(devices)
     } catch (error) {
+      sharesManager.setDevicesError()
       handleError(error)
     }
   }
