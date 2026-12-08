@@ -1,0 +1,84 @@
+name: Publish device agent to npm
+
+# Trusted publishing (OIDC): the npm package must list this exact workflow
+# filename as a trusted publisher on npmjs.com. No npm token is used or stored.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package version to publish (must equal packages/device/package.json)
+        required: true
+        type: string
+      expected_bundle_sha256:
+        description: Accepted SHA-256 of packages/device/dist/cli.cjs
+        required: true
+        type: string
+      dry_run:
+        description: Build, bind the accepted bundle and run npm publish --dry-run without publishing
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish with trusted publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Require an OIDC-capable npm CLI
+        run: |
+          set -euo pipefail
+          node --version
+          npm_version="$(npm --version)"
+          echo "npm $npm_version"
+          node -e 'const [major, minor, patch] = process.argv[1].split(".").map(Number); if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) { console.error("npm >= 11.5.1 is required for trusted publishing, found " + process.argv[1]); process.exit(1); }' "$npm_version"
+      - run: npm ci --no-audit --no-fund
+      - name: Build the standalone CLI
+        run: npm run build:publish -w packages/device
+      - name: Bind the accepted frozen bundle
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          EXPECTED_SHA256: ${{ inputs.expected_bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          actual="$(sha256sum packages/device/dist/cli.cjs | cut -d' ' -f1)"
+          echo "built bundle sha256: $actual"
+          test "$actual" = "$EXPECTED_SHA256"
+          node -e 'const p = require("./packages/device/package.json"); if (p.version !== process.env.EXPECTED_VERSION) throw new Error("package version " + p.version + " does not match " + process.env.EXPECTED_VERSION);'
+      - name: Exercise the built bundle
+        run: node packages/device/test/packaged-smoke.mjs packages/device/dist/cli.cjs
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        run: npm publish -w packages/device --access public
+      - name: Dry run only
+        if: ${{ inputs.dry_run }}
+        run: npm publish -w packages/device --access public --dry-run
+      - name: Verify the published tarball carries the accepted bundle
+        if: ${{ !inputs.dry_run }}
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected_bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/verify && mkdir -p /tmp/verify
+          npm pack "@cyjin/mcp-relay@${{ inputs.version }}" --pack-destination /tmp/verify
+          tar -xzf "/tmp/verify/cyjin-mcp-relay-${{ inputs.version }}.tgz" -C /tmp/verify package/dist/cli.cjs
+          published="$(sha256sum /tmp/verify/package/dist/cli.cjs | cut -d' ' -f1)"
+          echo "published bundle sha256: $published"
+          test "$published" = "$EXPECTED_SHA256"
