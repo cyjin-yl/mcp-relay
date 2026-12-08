@@ -4,7 +4,8 @@ MCP endpoint：`https://relay.cyjin.dev/mcp`
 传输：Streamable HTTP，直接返回 JSON（不提供 SSE；`GET /mcp` 返回 405）。
 
 客户端只需要这一个 URL 和 **OAuth**；授权服务器地址、token 地址、PKCE 等由客户端自动发现，
-不需要手工填写，也不需要 API key。
+不需要手工填写。不能用浏览器的 coding agent（Claude Code、Codex、Cursor 等）改用
+**API Key** + 同一个 URL，见 [第 9 节](#9-用-api-key-接入-coding-agent)。
 
 前提：
 
@@ -97,7 +98,7 @@ npx -y @cyjin/mcp-relay connect \
 | `--config <path>` | 设备配置路径，默认 `~/.mcp-relay/device.json` |
 | `--no-shell` | 关闭 `bash` 工具 |
 
-`kernel` pack 在当前构建中未发布；`--allow-kernel` 只是保留参数。
+`kernel` pack 需要同时传 `--packs kernel` 和 `--allow-kernel`（默认不开）。
 
 首次配对成功后，设备 token 保存在 `~/.mcp-relay/device.json`（权限 `0600`）。
 之后不带 `--code` 直接运行会复用该 token；换 relay URL 时必须用新的配对码。
@@ -305,4 +306,67 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="relay.write", resour
 - 设备 token 只能用于 `/device/ws`，不能调用 MCP
 - 审计只记录工具名、状态、耗时和参数的 SHA-256，不记录文件内容或 token
 - `~/.mcp-relay/device.json` 与 `/etc/mcp-relay/env` 都是敏感文件，不要贴到聊天或提交到仓库
+
+## 9. 用 API Key 接入 coding agent
+
+不走浏览器的客户端用长期 API Key 直接调用 `https://relay.cyjin.dev/mcp`。
+
+1. 用 GitHub 登录 `https://relay.cyjin.dev`，打开 **API Keys**
+2. 填名称、选权限（只读 / 读写），点 **创建 API Key**
+3. 复制 `mcrk_` 开头的 token —— **只显示这一次**，之后只能看到前缀
+
+| 权限 | scope | 能力 |
+| --- | --- | --- |
+| 只读（默认） | `relay.read` | `devices_list`、`device_tools_list`、只读工具 |
+| 读写 | `relay.read relay.write` | 加上写文件、编辑、`bash`、`omp_apply_patch` |
+
+规则：
+
+- token 是长期 bearer secret，等价于账号对名下设备的访问权；不要放进 URL query、
+  提交到仓库或贴进聊天记录
+- 每个账号最多 20 个未撤销的 Key；撤销立即生效，被撤销的 Key 再调用 `/mcp` 返回 `401`
+- Key 只能访问 `/mcp`，不能用于 OAuth 端点；账号不是 active 时 Key 一并失效
+- 认证只认请求头：`Authorization: Bearer mcrk_...`
+
+Claude Code：
+
+```bash
+claude mcp add --transport http relay https://relay.cyjin.dev/mcp \
+  --header "Authorization: Bearer mcrk_..."
+```
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.relay]
+url = "https://relay.cyjin.dev/mcp"
+http_headers = { Authorization = "Bearer mcrk_..." }
+```
+
+Cursor（`.cursor/mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "relay": {
+      "url": "https://relay.cyjin.dev/mcp",
+      "headers": { "Authorization": "Bearer mcrk_..." }
+    }
+  }
+}
+```
+
+通用 `.mcp.json`（声明 `type`）：
+
+```json
+{
+  "mcpServers": {
+    "relay": {
+      "type": "http",
+      "url": "https://relay.cyjin.dev/mcp",
+      "headers": { "Authorization": "Bearer mcrk_..." }
+    }
+  }
+}
+```
 

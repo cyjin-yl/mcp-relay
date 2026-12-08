@@ -37,6 +37,7 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/devices/{id}/revoke", a.apiRevokeDevice)
 	mux.HandleFunc("GET /api/audit", a.apiAudit)
 	mux.HandleFunc("POST /api/invites", a.apiCreateInvite)
+	a.registerAPIKeyRoutes(mux)
 }
 
 func apiError(w http.ResponseWriter, status int, message string) {

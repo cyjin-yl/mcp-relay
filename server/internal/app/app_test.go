@@ -441,3 +441,249 @@ func TestClientSecretBasicAuthentication(t *testing.T) {
 		t.Fatal("invalid basic secret accepted")
 	}
 }
+
+type createdAPIKey struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Prefix string   `json:"prefix"`
+	Scope  string   `json:"scope"`
+	Scopes []string `json:"scopes"`
+	Token  string   `json:"token"`
+}
+
+func createAPIKey(t *testing.T, client *http.Client, base, csrf, name, scope string) (int, []byte) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]string{"name": name, "scope": scope})
+	req, err := http.NewRequest(http.MethodPost, base+"/api/keys", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, body
+}
+
+func revokeAPIKey(t *testing.T, client *http.Client, base, csrf, id string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+"/api/keys/"+id+"/revoke", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, body
+}
+
+func TestAPIKeyCreateRequiresSessionAndCSRF(t *testing.T) {
+	app, server := newTestApp(t)
+	_, cookie, csrf := testUser(t, app, "keys-user")
+	client := newHTTPClient()
+	client.Jar.SetCookies(mustURL(server.URL), []*http.Cookie{cookie})
+
+	if status, _ := createAPIKey(t, newHTTPClient(), server.URL, "", "laptop", "read"); status != http.StatusUnauthorized {
+		t.Fatalf("anonymous create status %d", status)
+	}
+	if status, body := createAPIKey(t, client, server.URL, "", "laptop", "read"); status != http.StatusForbidden {
+		t.Fatalf("create without CSRF status %d: %s", status, body)
+	}
+	if status, body := createAPIKey(t, client, server.URL, csrf, "   ", "read"); status != http.StatusBadRequest || !strings.Contains(string(body), "invalid_name") {
+		t.Fatalf("blank name status %d: %s", status, body)
+	}
+	if status, body := createAPIKey(t, client, server.URL, csrf, strings.Repeat("x", 65), "read"); status != http.StatusBadRequest || !strings.Contains(string(body), "invalid_name") {
+		t.Fatalf("long name status %d: %s", status, body)
+	}
+	if status, body := createAPIKey(t, client, server.URL, csrf, "laptop", "admin"); status != http.StatusBadRequest || !strings.Contains(string(body), "invalid_scope") {
+		t.Fatalf("bad scope status %d: %s", status, body)
+	}
+
+	status, body := createAPIKey(t, client, server.URL, csrf, "laptop", "read")
+	if status != http.StatusOK {
+		t.Fatalf("create status %d: %s", status, body)
+	}
+	var created createdAPIKey
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("create response: %s", body)
+	}
+	if !strings.HasPrefix(created.Token, "mcrk_") || created.ID == "" || created.Prefix == "" || !strings.HasPrefix(created.Token, created.Prefix) {
+		t.Fatalf("unexpected key shape: %s", body)
+	}
+	if len(created.Scopes) != 1 || created.Scopes[0] != scopeRead {
+		t.Fatalf("read key scopes %v", created.Scopes)
+	}
+
+	var storedHash string
+	if err := app.store.DB.QueryRow(`SELECT token_hash FROM api_keys WHERE id = ?`, created.ID).Scan(&storedHash); err != nil {
+		t.Fatal(err)
+	}
+	if storedHash != hashToken(created.Token) {
+		t.Fatal("token hash is not sha256(token)")
+	}
+
+	status, _, body = doJSON(t, client, http.MethodGet, server.URL+"/api/keys", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status %d: %s", status, body)
+	}
+	if strings.Contains(string(body), created.Token) {
+		t.Fatalf("list leaked the token: %s", body)
+	}
+	if !strings.Contains(string(body), created.Prefix) || !strings.Contains(string(body), "laptop") {
+		t.Fatalf("list missing the key: %s", body)
+	}
+}
+
+func TestAPIKeyLimit(t *testing.T) {
+	app, server := newTestApp(t)
+	_, cookie, csrf := testUser(t, app, "limit-user")
+	client := newHTTPClient()
+	client.Jar.SetCookies(mustURL(server.URL), []*http.Cookie{cookie})
+	for i := 0; i < apiKeyMaxActive; i++ {
+		if status, body := createAPIKey(t, client, server.URL, csrf, "key", "read"); status != http.StatusOK {
+			t.Fatalf("create %d status %d: %s", i, status, body)
+		}
+	}
+	status, body := createAPIKey(t, client, server.URL, csrf, "one-too-many", "read")
+	if status != http.StatusConflict || !strings.Contains(string(body), "too_many_keys") {
+		t.Fatalf("over-limit status %d: %s", status, body)
+	}
+}
+
+func TestAPIKeyAuthenticatesMCP(t *testing.T) {
+	app, server := newTestApp(t)
+	user, cookie, csrf := testUser(t, app, "mcp-key-user")
+	client := newHTTPClient()
+	client.Jar.SetCookies(mustURL(server.URL), []*http.Cookie{cookie})
+
+	status, body := createAPIKey(t, client, server.URL, csrf, "claude-code", "read")
+	if status != http.StatusOK {
+		t.Fatalf("create status %d: %s", status, body)
+	}
+	var created createdAPIKey
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("create response: %s", body)
+	}
+
+	status, _, body = doJSONWithAuth(t, http.DefaultClient, server.URL+"/mcp", created.Token, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": map[string]any{},
+	})
+	if status != http.StatusOK || !strings.Contains(string(body), "devices_list") {
+		t.Fatalf("tools/list status %d: %s", status, body)
+	}
+	status, _, body = doJSONWithAuth(t, http.DefaultClient, server.URL+"/mcp", created.Token, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "devices_list", "arguments": map[string]any{}},
+	})
+	if status != http.StatusOK || strings.Contains(string(body), `"error"`) {
+		t.Fatalf("devices_list status %d: %s", status, body)
+	}
+
+	var lastUsed sql.NullInt64
+	if err := app.store.DB.QueryRow(`SELECT last_used_at FROM api_keys WHERE id = ?`, created.ID).Scan(&lastUsed); err != nil {
+		t.Fatal(err)
+	}
+	if !lastUsed.Valid {
+		t.Fatal("last_used_at was not recorded")
+	}
+
+	// A read-only key cannot reach a write tool on an online device.
+	readOnly := false
+	device := &LiveDevice{
+		ID: "dev_key", UserID: user.ID, Slug: "laptop", Name: "laptop",
+		Tools: []Tool{{
+			Name:        "write",
+			Description: "write a file",
+			InputSchema: json.RawMessage(`{"type":"object"}`),
+			Annotations: &Annotations{ReadOnly: &readOnly},
+		}},
+		ToolIndex: map[string]Tool{},
+		pending:   map[string]chan CallToolResult{},
+		closed:    make(chan struct{}),
+	}
+	app.registry.Register(device)
+	status, headers, body := doJSONWithAuth(t, http.DefaultClient, server.URL+"/mcp", created.Token, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "device_call", "arguments": map[string]any{
+			"device": "laptop", "tool": "write", "arguments": map[string]any{},
+		}},
+	})
+	if status != http.StatusForbidden || !strings.Contains(headers.Get("WWW-Authenticate"), "insufficient_scope") {
+		t.Fatalf("write tool with read key status %d: %s", status, body)
+	}
+
+	// Write keys carry both scopes.
+	status, body = createAPIKey(t, client, server.URL, csrf, "codex", "write")
+	if status != http.StatusOK {
+		t.Fatalf("write key status %d: %s", status, body)
+	}
+	var writeKey createdAPIKey
+	if err := json.Unmarshal(body, &writeKey); err != nil {
+		t.Fatalf("write key response: %s", body)
+	}
+	verified, ok := app.verifyAPIKey(writeKey.Token)
+	if !ok || len(verified.Scopes) != 2 || verified.UserID != user.ID || verified.Audience != app.cfg.Resource {
+		t.Fatalf("write key verification: ok=%v token=%+v", ok, verified)
+	}
+
+	// Revoked keys stop working immediately.
+	status, body = revokeAPIKey(t, client, server.URL, csrf, created.ID)
+	if status != http.StatusOK {
+		t.Fatalf("revoke status %d: %s", status, body)
+	}
+	status, _, body = doJSONWithAuth(t, http.DefaultClient, server.URL+"/mcp", created.Token, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": map[string]any{},
+	})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("revoked key status %d: %s", status, body)
+	}
+	if status, _ := revokeAPIKey(t, client, server.URL, csrf, created.ID); status != http.StatusNotFound {
+		t.Fatalf("double revoke status %d", status)
+	}
+}
+
+func TestAPIKeyCrossUserRevoke(t *testing.T) {
+	app, server := newTestApp(t)
+	_, ownerCookie, ownerCSRF := testUser(t, app, "key-owner")
+	_, otherCookie, otherCSRF := testUser(t, app, "key-other")
+	owner := newHTTPClient()
+	owner.Jar.SetCookies(mustURL(server.URL), []*http.Cookie{ownerCookie})
+	other := newHTTPClient()
+	other.Jar.SetCookies(mustURL(server.URL), []*http.Cookie{otherCookie})
+
+	status, body := createAPIKey(t, owner, server.URL, ownerCSRF, "owner-key", "read")
+	if status != http.StatusOK {
+		t.Fatalf("create status %d: %s", status, body)
+	}
+	var created createdAPIKey
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("create response: %s", body)
+	}
+
+	if status, body := revokeAPIKey(t, other, server.URL, otherCSRF, created.ID); status != http.StatusNotFound {
+		t.Fatalf("cross-user revoke status %d: %s", status, body)
+	}
+	var revoked sql.NullInt64
+	if err := app.store.DB.QueryRow(`SELECT revoked_at FROM api_keys WHERE id = ?`, created.ID).Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	if revoked.Valid {
+		t.Fatal("another user revoked the key")
+	}
+	status, _, body = doJSON(t, other, http.MethodGet, server.URL+"/api/keys", nil)
+	if status != http.StatusOK || strings.Contains(string(body), created.ID) {
+		t.Fatalf("cross-user list status %d: %s", status, body)
+	}
+}

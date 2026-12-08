@@ -29,6 +29,7 @@ type App struct {
 	oauthLimiter *limiter
 	mcpLimiter   *limiter
 	pairLimiter  *limiter
+	keyLimiter   *limiter
 }
 
 func New(cfg Config) (*App, error) {
@@ -45,6 +46,7 @@ func New(cfg Config) (*App, error) {
 		oauthLimiter: newLimiter(300, time.Minute),
 		mcpLimiter:   newLimiter(120, time.Minute),
 		pairLimiter:  newLimiter(10, time.Hour),
+		keyLimiter:   newLimiter(30, time.Hour),
 	}, nil
 }
 

@@ -686,6 +686,9 @@ func (a *App) verifyBearer(r *http.Request) (*VerifiedToken, bool) {
 		return nil, false
 	}
 	raw := strings.TrimSpace(header[7:])
+	if strings.HasPrefix(raw, apiKeyPrefix) {
+		return a.verifyAPIKey(raw)
+	}
 	var userID, clientID, scope, audience string
 	var expiresAt int64
 	var revokedAt sql.NullInt64
