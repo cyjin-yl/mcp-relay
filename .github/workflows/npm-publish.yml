@@ -82,7 +82,18 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/verify && mkdir -p /tmp/verify
-          npm pack "@cyjin/mcp-relay@${{ inputs.version }}" --pack-destination /tmp/verify
+          # The registry can take minutes to expose a version that was just
+          # published, so wait for the tarball instead of failing the run.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if npm pack "@cyjin/mcp-relay@${{ inputs.version }}" --pack-destination /tmp/verify --prefer-online; then
+              break
+            fi
+            if [ "$attempt" = 10 ]; then
+              echo "published version ${{ inputs.version }} never became visible in the registry"
+              exit 1
+            fi
+            sleep 30
+          done
           tar -xzf "/tmp/verify/cyjin-mcp-relay-${{ inputs.version }}.tgz" -C /tmp/verify package/dist/cli.cjs
           published="$(sha256sum /tmp/verify/package/dist/cli.cjs | cut -d' ' -f1)"
           echo "published bundle sha256: $published"
