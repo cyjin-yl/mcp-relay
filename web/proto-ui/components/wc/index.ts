@@ -3,11 +3,23 @@
 
 import { AdaptToWebComponent } from '@proto.ui/adapter-web-component';
 import { shadcnButton } from '@proto.ui/prototypes-shadcn/button';
+import { shadcnCardContent, shadcnCardFooter, shadcnCardHeader, shadcnCardRoot } from '@proto.ui/prototypes-shadcn/card';
 import { shadcnDialogClose, shadcnDialogCloseIcon, shadcnDialogContent, shadcnDialogDescription, shadcnDialogFooter, shadcnDialogHeader, shadcnDialogMask, shadcnDialogRoot, shadcnDialogTitle, shadcnDialogTrigger } from '@proto.ui/prototypes-shadcn/dialog';
+import { shadcnInputRoot } from '@proto.ui/prototypes-shadcn/input';
+import { labelRoot } from '@proto.ui/prototypes-shadcn/label';
+import { shadcnRadioGroupIndicator, shadcnRadioGroupItem, shadcnRadioGroupRoot } from '@proto.ui/prototypes-shadcn/radio-group';
+import { shadcnSeparatorRoot } from '@proto.ui/prototypes-shadcn/separator';
+import { surfaceRoot } from '@proto.ui/prototypes-shadcn/surface';
 import { shadcnSwitchRoot, shadcnSwitchThumb } from '@proto.ui/prototypes-shadcn/switch';
-import { shadcnTabsContent, shadcnTabsList, shadcnTabsRoot, shadcnTabsTrigger } from '@proto.ui/prototypes-shadcn/tabs';
+import { shadcnTabsContent, shadcnTabsIndicator, shadcnTabsList, shadcnTabsRoot, shadcnTabsTrigger } from '@proto.ui/prototypes-shadcn/tabs';
+import { shadcnTextRoot } from '@proto.ui/prototypes-shadcn/text';
 
 export const ShadcnButtonElement = AdaptToWebComponent(shadcnButton, { registerAs: 'proto-ui-shadcn-button' });
+
+export const ShadcnCardRootElement = AdaptToWebComponent(shadcnCardRoot, { registerAs: 'proto-ui-shadcn-card-root' });
+export const ShadcnCardHeaderElement = AdaptToWebComponent(shadcnCardHeader, { registerAs: 'proto-ui-shadcn-card-header' });
+export const ShadcnCardContentElement = AdaptToWebComponent(shadcnCardContent, { registerAs: 'proto-ui-shadcn-card-content' });
+export const ShadcnCardFooterElement = AdaptToWebComponent(shadcnCardFooter, { registerAs: 'proto-ui-shadcn-card-footer' });
 
 export const ShadcnDialogRootElement = AdaptToWebComponent(shadcnDialogRoot, { registerAs: 'proto-ui-shadcn-dialog-root' });
 export const ShadcnDialogTriggerElement = AdaptToWebComponent(shadcnDialogTrigger, { registerAs: 'proto-ui-shadcn-dialog-trigger' });
@@ -19,6 +31,7 @@ export const ShadcnDialogCloseElement = AdaptToWebComponent(shadcnDialogClose, {
 export const ShadcnDialogCloseIconElement = AdaptToWebComponent(shadcnDialogCloseIcon, { registerAs: 'proto-ui-shadcn-dialog-close-icon' });
 export const ShadcnDialogHeaderElement = AdaptToWebComponent(shadcnDialogHeader, { registerAs: 'proto-ui-shadcn-dialog-header' });
 export const ShadcnDialogFooterElement = AdaptToWebComponent(shadcnDialogFooter, { registerAs: 'proto-ui-shadcn-dialog-footer' });
+/* Style this composed host with the 'proto-ui-shadcn-dialog-content' CSS selector. */
 export class ShadcnDialogContentElement extends ShadcnDialogContentRawElement {
   connectedCallback() {
     const hasDirectDefaultPart = Array.from(this.children).some(
@@ -34,8 +47,21 @@ if (!customElements.get('proto-ui-shadcn-dialog-content')) {
   customElements.define('proto-ui-shadcn-dialog-content', ShadcnDialogContentElement);
 }
 
+export const ShadcnInputRootElement = AdaptToWebComponent(shadcnInputRoot, { registerAs: 'proto-ui-shadcn-input' });
+
+export const ShadcnLabelRootElement = AdaptToWebComponent(labelRoot, { registerAs: 'proto-ui-shadcn-label' });
+
+export const ShadcnRadioGroupRootElement = AdaptToWebComponent(shadcnRadioGroupRoot, { registerAs: 'proto-ui-shadcn-radio-group-root' });
+export const ShadcnRadioGroupItemElement = AdaptToWebComponent(shadcnRadioGroupItem, { registerAs: 'proto-ui-shadcn-radio-group-item' });
+export const ShadcnRadioGroupIndicatorElement = AdaptToWebComponent(shadcnRadioGroupIndicator, { registerAs: 'proto-ui-shadcn-radio-group-indicator' });
+
+export const ShadcnSeparatorRootElement = AdaptToWebComponent(shadcnSeparatorRoot, { registerAs: 'proto-ui-shadcn-separator' });
+
+export const ShadcnSurfaceRootElement = AdaptToWebComponent(surfaceRoot, { registerAs: 'proto-ui-shadcn-surface' });
+
 export const ShadcnSwitchRootElement = AdaptToWebComponent(shadcnSwitchRoot, { registerAs: 'proto-ui-shadcn-switch-root' });
 export const ShadcnSwitchThumbElement = AdaptToWebComponent(shadcnSwitchThumb, { registerAs: 'proto-ui-shadcn-switch-thumb' });
+/* Style this composed host with the 'proto-ui-shadcn-switch' CSS selector. */
 export class ShadcnSwitchElement extends ShadcnSwitchRootElement {
   connectedCallback() {
     const hasDirectDefaultPart = Array.from(this.children).some(
@@ -55,3 +81,6 @@ export const ShadcnTabsRootElement = AdaptToWebComponent(shadcnTabsRoot, { regis
 export const ShadcnTabsListElement = AdaptToWebComponent(shadcnTabsList, { registerAs: 'proto-ui-shadcn-tabs-list' });
 export const ShadcnTabsTriggerElement = AdaptToWebComponent(shadcnTabsTrigger, { registerAs: 'proto-ui-shadcn-tabs-trigger' });
 export const ShadcnTabsContentElement = AdaptToWebComponent(shadcnTabsContent, { registerAs: 'proto-ui-shadcn-tabs-content' });
+export const ShadcnTabsIndicatorElement = AdaptToWebComponent(shadcnTabsIndicator, { registerAs: 'proto-ui-shadcn-tabs-indicator' });
+
+export const ShadcnTextRootElement = AdaptToWebComponent(shadcnTextRoot, { registerAs: 'proto-ui-shadcn-text' });

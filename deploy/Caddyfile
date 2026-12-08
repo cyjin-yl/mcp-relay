@@ -26,6 +26,16 @@ relay.cyjin.dev {
 		}
 	}
 
+	handle / {
+		root * /srv/relay/web
+		rewrite * /landing.html
+		file_server
+		header {
+			Cache-Control "no-cache"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+		}
+	}
+
 	reverse_proxy 127.0.0.1:8080 {
 		header_up CF-Connecting-IP {remote_host}
 	}

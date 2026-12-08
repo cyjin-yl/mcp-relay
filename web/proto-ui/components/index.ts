@@ -2,6 +2,10 @@
 /* Do not edit by hand. */
 
 export { ShadcnButtonElement } from './wc';
+export { ShadcnCardRootElement } from './wc';
+export { ShadcnCardHeaderElement } from './wc';
+export { ShadcnCardContentElement } from './wc';
+export { ShadcnCardFooterElement } from './wc';
 export { ShadcnDialogRootElement } from './wc';
 export { ShadcnDialogTriggerElement } from './wc';
 export { ShadcnDialogMaskElement } from './wc';
@@ -13,6 +17,13 @@ export { ShadcnDialogCloseIconElement } from './wc';
 export { ShadcnDialogHeaderElement } from './wc';
 export { ShadcnDialogFooterElement } from './wc';
 export { ShadcnDialogContentElement } from './wc';
+export { ShadcnInputRootElement } from './wc';
+export { ShadcnLabelRootElement } from './wc';
+export { ShadcnRadioGroupRootElement } from './wc';
+export { ShadcnRadioGroupItemElement } from './wc';
+export { ShadcnRadioGroupIndicatorElement } from './wc';
+export { ShadcnSeparatorRootElement } from './wc';
+export { ShadcnSurfaceRootElement } from './wc';
 export { ShadcnSwitchRootElement } from './wc';
 export { ShadcnSwitchThumbElement } from './wc';
 export { ShadcnSwitchElement } from './wc';
@@ -20,3 +31,5 @@ export { ShadcnTabsRootElement } from './wc';
 export { ShadcnTabsListElement } from './wc';
 export { ShadcnTabsTriggerElement } from './wc';
 export { ShadcnTabsContentElement } from './wc';
+export { ShadcnTabsIndicatorElement } from './wc';
+export { ShadcnTextRootElement } from './wc';

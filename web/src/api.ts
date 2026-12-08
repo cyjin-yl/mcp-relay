@@ -38,6 +38,23 @@ export interface Invite {
   expiresAt: number
 }
 
+export type ApiKeyScope = 'read' | 'write'
+
+export interface ApiKey {
+  id: string
+  name: string
+  prefix: string
+  scope: string
+  scopes: string[]
+  createdAt: number
+  lastUsedAt: number
+  revokedAt: number
+}
+
+export interface CreatedApiKey extends ApiKey {
+  token: string
+}
+
 export class HttpError extends Error {
   readonly status: number
 
@@ -144,4 +161,38 @@ export async function fetchAudit(): Promise<AuditEntry[]> {
 
 export function createInvite(): Promise<Invite> {
   return request<Invite>('/api/invites', { method: 'POST' })
+}
+
+function jsonPost(body: unknown): RequestInit {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }
+}
+
+function normalizeApiKey(key: ApiKey): ApiKey {
+  return {
+    ...key,
+    prefix: key.prefix ?? '',
+    scope: key.scope ?? 'read',
+    scopes: Array.isArray(key.scopes) ? key.scopes : [],
+    createdAt: typeof key.createdAt === 'number' ? key.createdAt : 0,
+    lastUsedAt: typeof key.lastUsedAt === 'number' ? key.lastUsedAt : 0,
+    revokedAt: typeof key.revokedAt === 'number' ? key.revokedAt : 0,
+  }
+}
+
+export async function fetchApiKeys(): Promise<ApiKey[]> {
+  const data = await request<{ keys?: ApiKey[] }>('/api/keys')
+  return (Array.isArray(data.keys) ? data.keys : []).map(normalizeApiKey)
+}
+
+export async function createApiKey(name: string, scope: ApiKeyScope): Promise<CreatedApiKey> {
+  const created = await request<CreatedApiKey>('/api/keys', jsonPost({ name, scope }))
+  return { ...normalizeApiKey(created), token: created.token }
+}
+
+export function revokeApiKey(id: string): Promise<{ ok: true }> {
+  return request<{ ok: true }>(`/api/keys/${encodeURIComponent(id)}/revoke`, { method: 'POST' })
 }

@@ -12,22 +12,25 @@ import {
   type Me,
   type PairingCode,
 } from './api'
+import { apiKeysPanel } from './keys'
+import { friendlyError, type Notice, type NoticeKind } from './notice'
 import { brand, renderLogin, renderPending } from './screens'
+import { mcpEndpoint } from './snippets'
 import {
   closeDialog,
   copyText,
+  detailBoolean,
   el,
   formatDateTime,
   formatRelative,
   onProtoClick,
+  onProtoDetail,
   proto,
   protoButton,
+  protoCard,
   withBusy,
   type ProtoElement,
 } from './ui'
-
-type NoticeKind = 'success' | 'error' | 'info'
-type Notice = (message: string, kind?: NoticeKind) => void
 
 function copyButton(label: string, text: string, notify: Notice): ProtoElement {
   const button = protoButton(label, { variant: 'outline', size: 'sm' })
@@ -110,6 +113,7 @@ function helpColumn(title: string, steps: (Node | string)[]): HTMLElement {
 }
 
 function connectionHelpDialog(): HTMLElement {
+  const endpoint = mcpEndpoint()
   const dialog = el('proto-ui-shadcn-dialog-root', { class: 'dialog-inline' })
   const trigger = el('proto-ui-shadcn-dialog-trigger')
   trigger.append(protoButton('连接说明', { variant: 'outline', size: 'sm' }))
@@ -120,11 +124,11 @@ function connectionHelpDialog(): HTMLElement {
     el(
       'proto-ui-shadcn-dialog-header',
       {},
-      el('proto-ui-shadcn-dialog-title', {}, '连接 ChatGPT / Claude'),
+      el('proto-ui-shadcn-dialog-title', {}, '接入方式'),
       el(
         'proto-ui-shadcn-dialog-description',
         {},
-        '添加一次自定义 MCP 连接器，之后在对话里 @ 引用。',
+        'ChatGPT / Claude 走 OAuth；coding agent 用 API Key。',
       ),
     ),
     el(
@@ -132,14 +136,19 @@ function connectionHelpDialog(): HTMLElement {
       { class: 'help-grid' },
       helpColumn('ChatGPT', [
         'Plugins → Add custom MCP server',
-        el('span', {}, 'URL ', el('code', { class: 'inline-code' }, 'https://relay.cyjin.dev/mcp')),
+        el('span', {}, 'URL ', el('code', { class: 'inline-code' }, endpoint)),
         'Authentication 选择 OAuth',
         'Create as plugin 并安装，然后在对话 @ 引用',
       ]),
       helpColumn('Claude', [
         'Settings → Connectors → Add custom connector',
-        el('span', {}, 'URL ', el('code', { class: 'inline-code' }, 'https://relay.cyjin.dev/mcp')),
+        el('span', {}, 'URL ', el('code', { class: 'inline-code' }, endpoint)),
         'Authentication 选择 OAuth',
+      ]),
+      helpColumn('Claude Code / Codex / Cursor', [
+        '在“API Keys”页创建 Key',
+        'MCP 地址 + Authorization: Bearer 头',
+        '不需要 OAuth；默认只读',
       ]),
       helpColumn('新增设备', [
         '先生成配对码并在设备上运行 connect',
@@ -150,11 +159,7 @@ function connectionHelpDialog(): HTMLElement {
     el(
       'proto-ui-shadcn-dialog-footer',
       { class: 'help-footer' },
-      el(
-        'span',
-        { class: 'muted' },
-        '同意页授予 relay.read（只读）和 relay.write（写文件 / shell）。',
-      ),
+      el('span', { class: 'muted' }, 'OAuth 同意页授予 relay.read（只读）和 relay.write（写文件 / shell）。'),
       close,
     ),
   )
@@ -199,23 +204,6 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
       return
     }
     announce(error instanceof Error ? error.message : '请求失败，请稍后重试。', 'error')
-  }
-
-  function friendlyError(error: HttpError): string {
-    switch (error.message) {
-      case 'csrf':
-        return '会话校验失败，请刷新页面后重试。'
-      case 'too_many_requests':
-        return '请求过于频繁，请稍后再试。'
-      case 'not_found':
-        return '设备不存在或已经被撤销。'
-      case 'admin_required':
-        return '需要管理员权限。'
-      case 'database_error':
-        return '服务器数据库错误。'
-      default:
-        return error.message
-    }
   }
 
   const pairResult = el('div', { class: 'result' })
@@ -268,34 +256,22 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
     {},
     el('span', { class: 'sr-only' }, '显示已撤销设备'),
   )
-  filterSwitch.addEventListener('checkedChange', (event) => {
-    if (!(event instanceof CustomEvent)) return
-    const detail: unknown = event.detail
-    if (typeof detail !== 'object' || detail === null || !('checked' in detail)) return
-    showRevoked = detail.checked === true
+  onProtoDetail(filterSwitch, 'checkedChange', detailBoolean, (checked) => {
+    showRevoked = checked
     renderDeviceRows()
   })
 
-  const devicesCard = el(
-    'section',
-    { class: 'card devices-card' },
-    el(
-      'div',
-      { class: 'card-toolbar' },
-      el(
-        'div',
-        { class: 'card-head' },
-        el('h2', {}, '设备'),
-        el('p', { class: 'muted' }, '在线设备会出现在 ChatGPT / Claude 的工具列表里。'),
-      ),
-      el(
-        'div',
-        { class: 'card-actions' },
+  const devicesCard = protoCard(
+    {
+      title: '设备',
+      description: '在线设备会出现在 ChatGPT / Claude 和 coding agent 的工具列表里。',
+      actions: [
         pairButton,
         el('div', { class: 'filter' }, filterSwitch, el('span', {}, '显示已撤销')),
         refreshDevicesButton,
-      ),
-    ),
+      ],
+      class: 'devices-card',
+    },
     pairResult,
     el('div', { class: 'table-wrap' }, devicesTable),
   )
@@ -330,20 +306,12 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
     void withBusy(refreshAuditButton, refreshAudit)
   })
 
-  const auditCard = el(
-    'section',
-    { class: 'card' },
-    el(
-      'div',
-      { class: 'card-toolbar' },
-      el(
-        'div',
-        { class: 'card-head' },
-        el('h2', {}, '最近审计'),
-        el('p', { class: 'muted' }, '最近 100 次工具调用。'),
-      ),
-      el('div', { class: 'card-actions' }, refreshAuditButton),
-    ),
+  const auditCard = protoCard(
+    {
+      title: '最近审计',
+      description: '最近 100 次工具调用。',
+      actions: [refreshAuditButton],
+    },
     el('div', { class: 'table-wrap' }, auditTable),
   )
 
@@ -360,46 +328,34 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
       }
     })
   })
-  const invitesCard = el(
-    'section',
-    { class: 'card' },
-    el(
-      'div',
-      { class: 'card-head' },
-      el('h2', {}, '邀请码'),
-      el('p', { class: 'muted' }, '管理员可以生成一次性邀请码，14 天内有效。'),
-    ),
-    el('div', { class: 'card-actions' }, inviteButton),
+  const invitesCard = protoCard(
+    {
+      title: '邀请码',
+      description: '管理员可以生成一次性邀请码，14 天内有效。',
+      actions: [inviteButton],
+    },
     inviteResult,
   )
 
-  const tabsRoot = proto(
-    'proto-ui-shadcn-tabs-root',
-    { defaultValue: 'devices' },
-    { class: 'tabs-root' },
-  )
+  const keysPanel = apiKeysPanel({ notify: announce, handleError })
+
+  const tabsRoot = proto('proto-ui-shadcn-tabs-root', { defaultValue: 'devices' }, { class: 'tabs-root' })
   const tabsList = el('proto-ui-shadcn-tabs-list')
   tabsList.append(
     proto('proto-ui-shadcn-tabs-trigger', { value: 'devices' }, {}, '设备'),
+    proto('proto-ui-shadcn-tabs-trigger', { value: 'keys' }, {}, 'API Keys'),
     proto('proto-ui-shadcn-tabs-trigger', { value: 'audit' }, {}, '审计'),
   )
   if (me.isAdmin) {
     tabsList.append(proto('proto-ui-shadcn-tabs-trigger', { value: 'invites' }, {}, '邀请码'))
   }
 
-  const devicesPanel = proto(
-    'proto-ui-shadcn-tabs-content',
-    { value: 'devices' },
-    { class: 'tab-panel' },
-    devicesCard,
+  tabsRoot.append(
+    tabsList,
+    proto('proto-ui-shadcn-tabs-content', { value: 'devices' }, { class: 'tab-panel' }, devicesCard),
+    proto('proto-ui-shadcn-tabs-content', { value: 'keys' }, { class: 'tab-panel' }, keysPanel),
+    proto('proto-ui-shadcn-tabs-content', { value: 'audit' }, { class: 'tab-panel' }, auditCard),
   )
-  const auditPanel = proto(
-    'proto-ui-shadcn-tabs-content',
-    { value: 'audit' },
-    { class: 'tab-panel' },
-    auditCard,
-  )
-  tabsRoot.append(tabsList, devicesPanel, auditPanel)
   if (me.isAdmin) {
     tabsRoot.append(
       proto('proto-ui-shadcn-tabs-content', { value: 'invites' }, { class: 'tab-panel' }, invitesCard),
@@ -409,7 +365,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
   const topbar = el(
     'header',
     { class: 'topbar' },
-    brand('relay'),
+    brand('设备连接'),
     el(
       'div',
       { class: 'user' },
@@ -433,7 +389,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
             'div',
             {},
             el('h1', {}, '控制台'),
-            el('p', { class: 'muted' }, '管理设备、配对码和工具调用审计。'),
+            el('p', { class: 'muted' }, '管理设备、API Key、配对码和工具调用审计。'),
           ),
           connectionHelpDialog(),
         ),
@@ -442,7 +398,7 @@ export function mountDashboard(host: HTMLElement, me: Me): void {
       ),
     ),
   )
-  document.title = '设备 · mcp-relay'
+  document.title = '控制台 · mcp-relay'
 
   void Promise.all([refreshDevices(), refreshAudit()])
 

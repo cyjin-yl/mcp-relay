@@ -7,7 +7,7 @@ registerRelayStatus('relay-status')
 
 import { fetchMe, setCsrfToken, UnauthorizedError } from './api'
 import { mountDashboard } from './dashboard'
-import { renderFatal, renderIntro, renderPending } from './screens'
+import { renderFatal, renderLogin, renderPending } from './screens'
 
 const mountPoint = document.querySelector<HTMLElement>('#app')
 if (!mountPoint) throw new Error('missing #app mount point')
@@ -24,7 +24,7 @@ async function boot(): Promise<void> {
     }
   } catch (error) {
     if (error instanceof UnauthorizedError) {
-      renderIntro(app)
+      renderLogin(app)
       return
     }
     renderFatal(app, error)

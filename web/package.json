@@ -16,7 +16,7 @@
     "vite": "^8.3.6"
   },
   "dependencies": {
-    "@proto.ui/adapter-web-component": "0.3.0-alpha.1",
-    "@proto.ui/prototypes-shadcn": "0.3.0-alpha.1"
+    "@proto.ui/adapter-web-component": "0.3.0",
+    "@proto.ui/prototypes-shadcn": "0.3.0"
   }
 }

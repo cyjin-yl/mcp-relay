@@ -14,9 +14,16 @@
   "components": {
     "wc": [
       "shadcn-button",
+      "shadcn-card",
       "shadcn-dialog",
+      "shadcn-input",
+      "shadcn-label",
+      "shadcn-radio-group",
+      "shadcn-separator",
+      "shadcn-surface",
       "shadcn-switch",
-      "shadcn-tabs"
+      "shadcn-tabs",
+      "shadcn-text"
     ]
   }
 }
