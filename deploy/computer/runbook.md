@@ -185,7 +185,7 @@ setup 安装当前 standalone bundle 内嵌的第一方签名 APK，并核对 em
 
 ### 只用自有 ProbeActivity 做原生验收
 
-由开发容器构建并核对最终 harness 摘要。真机运行入口如下，输出目录必须是新的私有目录：
+在已授权云端开发环境或云端 CI 构建并核对最终 harness 摘要。PVE 部署现场仅承担正常虚拟化、服务运维及经批准的真实设备部署验收，不在宿主或其本地 VM/CT/容器运行研发构建、研发测试或实验性 QEMU；云端不可用时保留检查点而不回退本地。PVE 正常承载虚拟机的 QEMU 不受此限制。真机运行入口如下，输出目录必须是新的私有目录：
 
 ```sh
 node /absolute/path/to/verified/android-computer-smoke.cjs \
