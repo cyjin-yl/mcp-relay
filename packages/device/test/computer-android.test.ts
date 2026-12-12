@@ -196,6 +196,19 @@ describe("Android computer backend", () => {
     expect(test.calls.every(call => !Buffer.isBuffer(call.input))).toBe(true);
     expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
   });
+  it("reports a stale APK path without attempting installation or changing the IME", async () => {
+    const test = fixture({ installed: false, probe: () => ok(probe(false)
+      .replace("__RELAY_ANDROID_bridge_sha__", "__RELAY_ANDROID_bridge_path__\nreported\n__RELAY_ANDROID_bridge_sha__")) });
+    const info = await test.backend.inspect(context);
+    expect(info).toMatchObject({ available: true, unicodeText: false,
+      details: { unicodeBridgeInstalled: false, unicodeBridgeApkUnreadable: true } });
+    expect(info.reason).toContain("digest cannot be read");
+    await expect(test.backend.setup!(context)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { phase: "preflight", mayHaveApplied: false }
+    });
+    expect(test.calls.some(call => Buffer.isBuffer(call.input))).toBe(false);
+    expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
+  });
   it("installs the verified APK once using Android's stdin option boundary", async () => {
     let installed = false;
     // External contract: BasicShellCommandHandler.getNextOption consumes all "-" prefixes
