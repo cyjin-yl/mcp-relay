@@ -5,11 +5,13 @@ on:
     branches: [main, 'fix/frozen-npm-verifier']
     paths:
       - '.github/workflows/frozen-npm-verifier.yml'
+      - '.github/workflows/npm-publish.yml'
       - 'scripts/verify-frozen-npm.py'
       - 'scripts/test-verify-frozen-npm.py'
   pull_request:
     paths:
       - '.github/workflows/frozen-npm-verifier.yml'
+      - '.github/workflows/npm-publish.yml'
       - 'scripts/verify-frozen-npm.py'
       - 'scripts/test-verify-frozen-npm.py'
 
@@ -26,130 +28,44 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/test-verify-frozen-npm.py
 
-  # One-time cross-run evidence for PR #15; remove before merging this workflow.
-  # This job never builds, installs or publishes the candidate.
-  frozen-015:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/frozen-npm-verifier'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Download exact existing candidate ZIP (read only)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check publisher YAML, permission boundaries and shell syntax (no dispatch)
         run: |
-          gh api repos/cyjin-yl/mcp-relay/actions/artifacts/16624549884/zip > "$RUNNER_TEMP/relay-candidate.zip"
-      - name: Check frozen ZIP and pass only exact tgz to verifier
-        run: |
-          python3 - <<'PY'
-          import hashlib, os, pathlib, zipfile
-          root = pathlib.Path(os.environ["RUNNER_TEMP"])
-          source = root / "relay-candidate.zip"
-          expected = "51dd0bebdb17b5eb080fd35e27dcafe2466c0b63e62c59a5ca8f85a9939f8f2a"
-          if source.stat().st_size != 840818 or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
-              raise SystemExit("candidate ZIP mismatch")
-          with zipfile.ZipFile(source) as z:
-              candidates = [i for i in z.infolist() if i.filename.endswith(".tgz")]
-              if len(candidates) != 1 or candidates[0].file_size != 407808:
-                  raise SystemExit("unexpected tgz member")
-              (root / "relay-frozen.tgz").write_bytes(z.read(candidates[0]))
-          PY
-          python3 scripts/verify-frozen-npm.py "$RUNNER_TEMP/relay-frozen.tgz" \
-            --version 0.1.15 --archive-bytes 407808 \
-            --archive-sha256 5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7 \
-            --archive-sri 'sha512-/heOsXUAwtlcnCtlarwUvTER8ENhHHiwT0DRZtZh2XzsEK/Ol9oaewA/7de+43aKcTT+EZXQdPlV/EZi/EeWfg==' \
-            --cli-sha256 00701674643c936fc86489998b8d6a2ef3d0a0be922f2008eb5b5cd688795713 \
-            --notice-sha256 a1f9a7f1c7ccb14d59a6614e1f2033ae587da6d68fe67e40cd2ff3e88b85b659
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24.14.0'
-          package-manager-cache: false
-      - name: Prove npm preserves the frozen attachment on loopback only
-        run: |
-          python3 - <<'PY'
-          import base64, hashlib, http.server, json, os, pathlib, shutil, subprocess, tempfile, threading, urllib.parse
-          archive = pathlib.Path(os.environ["RUNNER_TEMP"]) / "relay-frozen.tgz"
-          frozen = archive.read_bytes()
-          sha = hashlib.sha256(frozen).hexdigest()
-          sri = "sha512-" + base64.b64encode(hashlib.sha512(frozen).digest()).decode("ascii")
-          assert sha == "5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7"
-          assert len(frozen) == 407808
-          puts = []
-          class Registry(http.server.BaseHTTPRequestHandler):
-              def log_message(self, *args):
-                  pass
-              def reply(self, status, obj):
-                  body = json.dumps(obj).encode()
-                  self.send_response(status)
-                  self.send_header("Content-Type", "application/json")
-                  self.send_header("Content-Length", str(len(body)))
-                  self.end_headers()
-                  self.wfile.write(body)
-              def do_GET(self):
-                  self.reply(404, {"error": "not_found"})
-              def do_PUT(self):
-                  n = int(self.headers.get("Content-Length", "0"))
-                  if (urllib.parse.unquote(self.path) != "/@cyjin/mcp-relay"
-                          or not 0 < n < 2_000_000
-                          or self.headers.get("Authorization") != "Bearer local-fixture-only"):
-                      self.reply(400, {"error": "unexpected fixture request"})
-                      return
-                  puts.append(json.loads(self.rfile.read(n)))
-                  self.reply(201, {"ok": True})
-          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
-              thread = threading.Thread(target=server.serve_forever, daemon=True)
-              thread.start()
-              try:
-                  port = server.server_address[1]
-                  registry = f"http://127.0.0.1:{port}/"
-                  with tempfile.TemporaryDirectory() as tmp:
-                      root = pathlib.Path(tmp)
-                      config = root / "npmrc"
-                      config.write_text(f"registry={registry}\n//127.0.0.1:{port}/:_authToken=local-fixture-only\n")
-                      global_config = root / "global-npmrc"
-                      global_config.touch()
-                      # No inherited npm configuration, GitHub/OIDC credentials, proxy or secrets.
-                      env = {"PATH": os.environ["PATH"], "HOME": tmp,
-                             "NPM_CONFIG_USERCONFIG": str(config),
-                             "NPM_CONFIG_GLOBALCONFIG": str(global_config),
-                             "NPM_CONFIG_CACHE": str(root / "cache")}
-                      npm = shutil.which("npm", path=env["PATH"])
-                      assert npm
-                      def call(args):
-                          return subprocess.run([npm, *args], cwd=tmp, env=env,
-                                                check=True, timeout=60, text=True,
-                                                stdout=subprocess.PIPE).stdout.strip()
-                      assert call(["--version"]) == "11.9.0"
-                      args = ["publish", str(archive), "--registry", registry,
-                              "--access", "public", "--tag", "latest",
-                              "--ignore-scripts", "--provenance=false", "--fetch-retries=0"]
-                      call([*args, "--dry-run"])
-                      assert not puts, "dry-run emitted PUT"
-                      call(args)
-                      assert len(puts) == 1, "expected one loopback PUT"
-                      request = puts[0]
-                      assert request["name"] == "@cyjin/mcp-relay"
-                      assert request["dist-tags"]["latest"] == "0.1.15"
-                      version = request["versions"]["0.1.15"]
-                      assert version["dist"]["integrity"] == sri
-                      attachments = request["_attachments"]
-                      assert len(attachments) == 1
-                      item = next(iter(attachments.values()))
-                      submitted = base64.b64decode(item["data"], validate=True)
-                      assert item["length"] == len(frozen)
-                      assert submitted == frozen, "npm altered candidate bytes"
-                      assert archive.read_bytes() == frozen, "input changed"
-                      print(json.dumps({"npm":"11.9.0", "node": "24.14.0",
-                                        "bytes":len(submitted), "sha256":sha, "sri":sri,
-                                        "dryRunPuts":0, "loopbackPuts":1,
-                                        "attachmentByteEqual":True}, sort_keys=True))
-              finally:
-                  server.shutdown()
-                  thread.join(timeout=5)
-          PY
+          ruby -ryaml -ropen3 <<'RUBY'
+          w = YAML.safe_load(File.read('.github/workflows/npm-publish.yml'))
+          def check(condition, message)
+            abort(message) unless condition
+          end
+          events = w['on'] || w[true]
+          check(events.keys == ['workflow_dispatch'], 'publisher must be manual only')
+          check(events['workflow_dispatch']['inputs']['dry_run']['default'] == true, 'dry run must be default')
+          check(w['permissions'] == {}, 'no global permissions')
+          check(w['concurrency']['cancel-in-progress'] == false, 'do not cancel an active publication')
+          jobs = w.fetch('jobs')
+          check(jobs.keys.sort == %w[publish readback verify], 'unexpected publisher jobs')
+          check(jobs['verify']['permissions'] == {'contents'=>'read', 'actions'=>'read'}, 'verify must be read-only')
+          check(jobs['publish']['permissions'] == {'actions'=>'read', 'id-token'=>'write'}, 'OIDC confined to publisher')
+          check(jobs['readback']['permissions'] == {'contents'=>'read'}, 'readback must be read-only')
+          check(jobs['publish']['needs'] == 'verify', 'verification must precede publication')
+          check(jobs['readback']['needs'].sort == %w[publish verify], 'readback dependency mismatch')
+          %w[verify publish].each do |key|
+            condition = jobs[key].fetch('if')
+            check(condition.include?("github.ref == 'refs/heads/main'") && condition.include?('github.run_attempt == 1'), "missing main/attempt gate in #{key}")
+          end
+          check(jobs['publish']['if'].include?('!inputs.dry_run'), 'dry run must not request OIDC')
+          publisher_steps = jobs['publish']['steps']
+          check(publisher_steps.none? {|s| s.fetch('uses','').start_with?('actions/checkout@')}, 'publisher must not checkout project code')
+          publish_run = publisher_steps.filter_map {|s| s['run']}.join("\n")
+          check(publish_run.scan(/^npm publish /).size == 1, 'expected exactly one publish command')
+          check(publish_run.include?('npm publish ./release.tgz --registry https://registry.npmjs.org --access public --tag latest --ignore-scripts --fetch-retries=0'), 'publish must use exact archive, fixed registry and no retries/scripts')
+          check(!publish_run.match?(/npm (ci|install|pack|run)\b/), 'publisher must not rebuild or install dependencies')
+          jobs.each do |name, job|
+            job.fetch('steps').each do |step|
+              script = step['run']
+              next unless script
+              check(!script.include?('$' + '{{ inputs.'), "input directly interpolated into shell in #{name}")
+              _, stderr, status = Open3.capture3('bash', '-n', stdin_data: script)
+              check(status.success?, "invalid shell syntax in #{name}: #{stderr}")
+            end
+          end
+          puts 'Publisher policy and shell syntax checks passed'
+          RUBY
