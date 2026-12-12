@@ -48,6 +48,7 @@ interface Probe {
   selectedIme?: string;
   enabledImes: string[];
   bridgeSha256?: string;
+  bridgePathReported: boolean;
   locked?: boolean;
   interactive?: boolean;
   lockEvidence: string[];
@@ -353,7 +354,7 @@ function parseProbe(text: string): Probe {
     selectedIme: selected && /^[A-Za-z0-9_.$]+\/[A-Za-z0-9_.$]+$/.test(selected) ? selected : undefined,
     enabledImes: (part.ime_enabled ?? "").split(/\r?\n/).map(line => line.trim())
       .filter(line => /^[A-Za-z0-9_.$]+\/[A-Za-z0-9_.$]+$/.test(line)),
-    bridgeSha256: hash, locked: lock.locked, interactive: lock.interactive, lockEvidence: lock.evidence
+    bridgeSha256: hash, bridgePathReported: part.bridge_path === "reported" || part.bridge_path === "unavailable-adopted-record", locked: lock.locked, interactive: lock.interactive, lockEvidence: lock.evidence
   };
 }
 
@@ -376,9 +377,18 @@ function probeScript(expectedAppId?: string, focusRequest?: string): string {
     marker("power"), "/system/bin/dumpsys power",
     marker("ime_selected"), '/system/bin/settings --user "$relay_android_user" get secure default_input_method',
     marker("ime_enabled"), '/system/bin/ime list -s --user "$relay_android_user"',
-    marker("bridge_sha"),
     'relay_android_apk=$(/system/bin/pm path --user "$relay_android_user" ' + ANDROID_INPUT_PACKAGE + " | /system/bin/sed -n 's/^package://p' | /system/bin/head -n 1)",
-    'if [ -n "$relay_android_apk" ]; then ' + TOYBOX + ' sha256sum "$relay_android_apk"; fi',
+    // pm path may hide a package whose adopted storage volume is absent. In that
+    // case consult only this package's metadata, and never emit its code path.
+    marker("bridge_path"),
+    'if [ -n "$relay_android_apk" ]; then printf "reported\\n"; else',
+    '  relay_android_record=$(/system/bin/dumpsys package ' + ANDROID_INPUT_PACKAGE + " | /system/bin/sed -n 's/^[[:space:]]*codePath=//p' | /system/bin/head -n 1)",
+    '  case "$relay_android_record" in /mnt/expand/*) if [ ! -e "$relay_android_record" ]; then printf "unavailable-adopted-record\\n"; else printf "not-reported\\n"; fi ;; *) printf "not-reported\\n" ;; esac',
+    'fi',
+    marker("bridge_sha"),
+    // An unreadable digest is a capability result, not a failed root probe.
+    // Discard partial output and path-bearing stderr, but preserve the watchdog.
+    'if [ -n "$relay_android_apk" ]; then if relay_android_digest=$(' + TOYBOX + ' sha256sum "$relay_android_apk" 2>/dev/null); then printf "%s\\n" "$relay_android_digest"; fi; fi',
     ""
   ].join("\n") + (expectedAppId ? "\n" + androidFocusGuardScript(expectedAppId, focusRequest!)
     + "\nprintf '\\n__RELAY_ANDROID_bound_app__\\n'\nprintf '%s\\n' " + quote(requiredAndroidAppId(expectedAppId)) + "\n" : "");
@@ -486,6 +496,11 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
   };
   const bridgeBundled = () => /^[a-f0-9]{64}$/.test(bridge.sha256) && bridge.base64.length > 0;
   const bridgeInstalled = (value: Probe) => bridgeBundled() && value.bridgeSha256 === bridge.sha256;
+  const bridgeApkUnreadable = (value: Probe) => value.bridgePathReported && !value.bridgeSha256;
+  const bridgeApkUnreadableMessage = "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.";
+  const requireReadableBridge = (value: Probe) => {
+    if (bridgeApkUnreadable(value)) throw new ComputerError("android_bridge_apk_unreadable", bridgeApkUnreadableMessage, { mayHaveApplied: false });
+  };
 
   const capture = async (value: Probe, context: NativeContext) => {
     if (!value.timeout || !value.capture) throw new ComputerError("android_capture_unavailable", "Native Android screen capture and its root watchdog are required.");
@@ -544,6 +559,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
 
   const typeText = async (text: string, value: Probe, context: NativeContext): Promise<Record<string, unknown>> => {
     requireActions(value);
+    requireReadableBridge(value);
     if (!bridgeInstalled(value)) throw new ComputerError("android_setup_required", "Run computer_setup to install the bundled, verified Unicode input bridge.");
     if (/[\uD800-\uDFFF]/u.test(text)) throw new ComputerError("invalid_text", "Text contains an unpaired Unicode surrogate.");
     const bytes = Buffer.from(text, "utf8");
@@ -637,12 +653,14 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
           geometrySource: value.geometry?.source ?? "unknown", nativeWidth: value.geometry?.width,
           nativeHeight: value.geometry?.height, unicodeBridgeInstalled: bridgeInstalled(value),
           unicodeBridgeBundled: bridgeBundled(), setupRequiredForText: !bridgeInstalled(value),
+          unicodeBridgeApkUnreadable: bridgeApkUnreadable(value),
           inputPermissionRequiresActualAction: true, primaryDisplayOnly: true,
           keyCombinations: value.inputHelp.includes("keycombination")
         };
         if (value.locked === true) state.reason = "Android keyguard is active; no computer action will unlock or bypass it.";
         else if (value.interactive === false) state.reason = "Android is asleep or not interactive; no automatic wake gesture is sent.";
         else if (!state.available) state.reason = "Native Android input or its root watchdog is unavailable.";
+        else if (bridgeApkUnreadable(value)) state.reason = bridgeApkUnreadableMessage;
         else if (!state.unicodeText) state.reason = "Touch and keys are available; computer_setup installs the bundled Unicode bridge.";
         else if (value.locked === undefined) state.reason = "This Android ROM did not report a recognized keyguard state; lock status is unknown.";
         return state;
@@ -662,6 +680,9 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
         const value = await probe(context);
         requireActions(value);
         if (bridgeInstalled(value)) return { installed: true, changed: false, package: ANDROID_INPUT_PACKAGE, version: bridge.version, sha256: bridge.sha256 };
+        // A stale package record on an unavailable storage volume is not an absent package.
+        // Keep this distinction read-only and fail before any package manager mutation.
+        requireReadableBridge(value);
         if (!bridgeBundled()) throw new ComputerError("android_bridge_not_bundled", "This build does not contain a signed Android input bridge.");
         const apk = Buffer.from(bridge.base64, "base64");
         if (apk.length < 1000 || apk.length > 2 * 1024 * 1024 || createHash("sha256").update(apk).digest("hex") !== bridge.sha256) {

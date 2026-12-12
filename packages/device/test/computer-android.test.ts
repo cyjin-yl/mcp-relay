@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -20,6 +21,7 @@ function probe(installed = true, combo = true, real = "1200 x 2000", rotation = 
     display: 'mDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, real ' + real + ", rotation " + rotation + ", type BUILT_IN}",
     window: "mCurrentFocus=Window{11 u0 dev.cyjin.mcprelay.input/.ProbeActivity}",
     policy, power, size: "Physical size: 1200x2000", ime_selected: selected, ime_enabled: "org.example.keyboard/.Ime",
+    bridge_path: installed ? "reported" : "not-reported",
     bridge_sha: installed ? bridge.sha256 + " /data/app/bridge/base.apk" : ""
   };
   return Object.entries(fields).map(([key, value]) => "__RELAY_ANDROID_" + key + "__\n" + value).join("\n") + "\n";
@@ -195,6 +197,47 @@ describe("Android computer backend", () => {
     expect(info.displays[0]?.width).toBe(1200);
     expect(test.calls.every(call => !Buffer.isBuffer(call.input))).toBe(true);
     expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
+  });
+  it.each(["reported", "unavailable-adopted-record"])("reports a stale APK path (%s) without attempting installation or changing the IME", async status => {
+    const test = fixture({ installed: false, probe: () => ok(probe(false)
+      .replace("__RELAY_ANDROID_bridge_path__\nnot-reported", "__RELAY_ANDROID_bridge_path__\n" + status)) });
+    const info = await test.backend.inspect(context);
+    expect(info).toMatchObject({ available: true, unicodeText: false,
+      details: { unicodeBridgeInstalled: false, unicodeBridgeApkUnreadable: true } });
+    expect(info.reason).toContain("digest cannot be read");
+    await expect(test.backend.act({ type: "text", text: "中文" }, display, context)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { mayHaveApplied: false }
+    });
+    await expect(test.backend.setup!(context)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { phase: "preflight", mayHaveApplied: false }
+    });
+    expect(test.calls.some(call => Buffer.isBuffer(call.input))).toBe(false);
+    expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
+  });
+  it.skipIf(process.platform === "win32")("keeps the actual unbound digest shell fragment successful on read failure", async () => {
+    const unbound: NativeContext = { timeoutMs: 30000 };
+    const test = fixture({ installed: false, probe: spec => {
+      const line = String(spec.input).split("\n").find(value => value.includes('sha256sum "$relay_android_apk"'));
+      expect(line).toBeDefined();
+      // Execute the emitted shell fragment, with only the absolute toybox path
+      // replaced by a fixture that simulates a failing digest and partial output.
+      const shell = spawnSync("/bin/sh", ["-c", [
+        'relay_android_apk=/fixture/unavailable/base.apk',
+        'relay_fixture_toybox() { printf "partial"; printf "private-path" >&2; return 1; }',
+        line!.replace("/system/bin/toybox", "relay_fixture_toybox")
+      ].join("\n")], { encoding: "utf8" });
+      expect(shell.status).toBe(0);
+      expect(shell.stdout).toBe("");
+      expect(shell.stderr).toBe("");
+      return ok(probe(false).replace("__RELAY_ANDROID_bridge_path__\nnot-reported",
+        "__RELAY_ANDROID_bridge_path__\nreported"), shell.status!);
+    } });
+    expect(await test.backend.inspect(unbound)).toMatchObject({ available: true, unicodeText: false,
+      details: { unicodeBridgeApkUnreadable: true } });
+    await expect(test.backend.setup!(unbound)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { phase: "preflight", mayHaveApplied: false }
+    });
+    expect(test.calls.some(call => Buffer.isBuffer(call.input))).toBe(false);
   });
   it("installs the verified APK once using Android's stdin option boundary", async () => {
     let installed = false;
