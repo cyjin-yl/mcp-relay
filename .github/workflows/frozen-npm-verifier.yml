@@ -1,0 +1,27 @@
+name: Frozen npm archive verification
+
+on:
+  push:
+    branches: [main, 'fix/frozen-npm-verifier']
+    paths:
+      - '.github/workflows/frozen-npm-verifier.yml'
+      - 'scripts/verify-frozen-npm.py'
+      - 'scripts/test-verify-frozen-npm.py'
+  pull_request:
+    paths:
+      - '.github/workflows/frozen-npm-verifier.yml'
+      - 'scripts/verify-frozen-npm.py'
+      - 'scripts/test-verify-frozen-npm.py'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-verify-frozen-npm.py
