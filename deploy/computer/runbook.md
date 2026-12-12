@@ -2,7 +2,7 @@
 
 > 2026-12-09 / 2026-12-11 后续约束：本手册的固定 0.1.12 示例是历史发布接续，不是所有设备的当前统一目标。研发、构建、研发测试及实验 QEMU 仅在已授权云环境或云端 CI 执行；PVE、本地 VM/CT/容器不作研发执行器。HTTPS stable 与 npm 正式版本及 dist-tag 各自独立核验；不设额外全局部署版本，不要求健康设备降级或版本整齐。设备实际 worker/supervisor、原生验收、具体风险与 hold 独立记录。原有设备级授权、hold、owner/lease、installationExecutionEnabled、工件完整性与发布验证不变；本说明不授权新的安装、发布、解除 hold 或绕过旧执行器的安全检查。旧版本示例及回执保留为历史证据。
 
-本手册供已有授权的部署任务使用。目标是让已有支持 OTA 的受管设备经正常更新升到 0.1.12，再启用 computer pack；不重新配对，不替换设备凭据，不清空 kernel。发布、设备在线、版本就绪、功能启用、实际工具验收是不同状态，必须分别记录。
+本手册供已有授权的部署任务使用。历史 0.1.12 示例的目标是让已有支持 OTA 的受管设备经正常更新升到该版本，再启用 computer pack；当前任务须依据对应设备的实际状态、正式渠道事实及当前 owner 的授权，不以此示例版本执行安装。不重新配对，不替换设备凭据，不清空 kernel。发布、设备在线、版本就绪、功能启用、实际工具验收是不同状态，必须分别记录。
 
 适用于 Linux（包括 PVE 宿主上的本机 QEMU VM）、Windows、macOS，以及已有授权 `su` 的 Android。平台能力和限制见 [computer-use.md](../../docs/computer-use.md)，OTA 恢复约定见 [WINDOWS_AND_UPDATES.md](../../docs/WINDOWS_AND_UPDATES.md)。Android 桥和自有测试界面见 [Android input README](../../packages/android-input/README.md)。
 
