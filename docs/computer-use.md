@@ -411,7 +411,7 @@ untrusted release, downgrade the device, or discard release history.
 
 ## Evidence
 
-Development builds and tests run in CT102. Native harnesses use only their own
+Since 2026-12-09, development, source compilation, builds, research tests and experimental QEMU run only in authorized cloud environments or cloud CI. doesvm/PVE and its local VMs, CTs (including CT102) and containers are not development executors. Existing PVE VM hosting, online services and authorized device deployment/acceptance remain separate operational duties. If cloud execution is unavailable, preserve checkpoints and report the blocker; never fall back to local builds. Native harnesses use only their own
 harmless windows or the Android bridge's ProbeActivity. Windows/macOS jobs verify
 and execute the prebuilt client and harness by SHA-256. A permission-blocked runner
 is recorded as blocked, not as a successful full desktop test. Unit, CI, and actual
