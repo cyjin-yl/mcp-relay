@@ -495,6 +495,10 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
   const bridgeBundled = () => /^[a-f0-9]{64}$/.test(bridge.sha256) && bridge.base64.length > 0;
   const bridgeInstalled = (value: Probe) => bridgeBundled() && value.bridgeSha256 === bridge.sha256;
   const bridgeApkUnreadable = (value: Probe) => value.bridgePathReported && !value.bridgeSha256;
+  const bridgeApkUnreadableMessage = "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.";
+  const requireReadableBridge = (value: Probe) => {
+    if (bridgeApkUnreadable(value)) throw new ComputerError("android_bridge_apk_unreadable", bridgeApkUnreadableMessage, { mayHaveApplied: false });
+  };
 
   const capture = async (value: Probe, context: NativeContext) => {
     if (!value.timeout || !value.capture) throw new ComputerError("android_capture_unavailable", "Native Android screen capture and its root watchdog are required.");
@@ -553,6 +557,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
 
   const typeText = async (text: string, value: Probe, context: NativeContext): Promise<Record<string, unknown>> => {
     requireActions(value);
+    requireReadableBridge(value);
     if (!bridgeInstalled(value)) throw new ComputerError("android_setup_required", "Run computer_setup to install the bundled, verified Unicode input bridge.");
     if (/[\uD800-\uDFFF]/u.test(text)) throw new ComputerError("invalid_text", "Text contains an unpaired Unicode surrogate.");
     const bytes = Buffer.from(text, "utf8");
@@ -653,7 +658,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
         if (value.locked === true) state.reason = "Android keyguard is active; no computer action will unlock or bypass it.";
         else if (value.interactive === false) state.reason = "Android is asleep or not interactive; no automatic wake gesture is sent.";
         else if (!state.available) state.reason = "Native Android input or its root watchdog is unavailable.";
-        else if (bridgeApkUnreadable(value)) state.reason = "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.";
+        else if (bridgeApkUnreadable(value)) state.reason = bridgeApkUnreadableMessage;
         else if (!state.unicodeText) state.reason = "Touch and keys are available; computer_setup installs the bundled Unicode bridge.";
         else if (value.locked === undefined) state.reason = "This Android ROM did not report a recognized keyguard state; lock status is unknown.";
         return state;
@@ -675,9 +680,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
         if (bridgeInstalled(value)) return { installed: true, changed: false, package: ANDROID_INPUT_PACKAGE, version: bridge.version, sha256: bridge.sha256 };
         // A stale package record on an unavailable storage volume is not an absent package.
         // Keep this distinction read-only and fail before any package manager mutation.
-        if (bridgeApkUnreadable(value)) throw new ComputerError("android_bridge_apk_unreadable",
-          "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.",
-          { mayHaveApplied: false });
+        requireReadableBridge(value);
         if (!bridgeBundled()) throw new ComputerError("android_bridge_not_bundled", "This build does not contain a signed Android input bridge.");
         const apk = Buffer.from(bridge.base64, "base64");
         if (apk.length < 1000 || apk.length > 2 * 1024 * 1024 || createHash("sha256").update(apk).digest("hex") !== bridge.sha256) {
