@@ -354,7 +354,7 @@ function parseProbe(text: string): Probe {
     selectedIme: selected && /^[A-Za-z0-9_.$]+\/[A-Za-z0-9_.$]+$/.test(selected) ? selected : undefined,
     enabledImes: (part.ime_enabled ?? "").split(/\r?\n/).map(line => line.trim())
       .filter(line => /^[A-Za-z0-9_.$]+\/[A-Za-z0-9_.$]+$/.test(line)),
-    bridgeSha256: hash, bridgePathReported: part.bridge_path === "reported", locked: lock.locked, interactive: lock.interactive, lockEvidence: lock.evidence
+    bridgeSha256: hash, bridgePathReported: part.bridge_path === "reported" || part.bridge_path === "unavailable-adopted-record", locked: lock.locked, interactive: lock.interactive, lockEvidence: lock.evidence
   };
 }
 
@@ -378,7 +378,13 @@ function probeScript(expectedAppId?: string, focusRequest?: string): string {
     marker("ime_selected"), '/system/bin/settings --user "$relay_android_user" get secure default_input_method',
     marker("ime_enabled"), '/system/bin/ime list -s --user "$relay_android_user"',
     'relay_android_apk=$(/system/bin/pm path --user "$relay_android_user" ' + ANDROID_INPUT_PACKAGE + " | /system/bin/sed -n 's/^package://p' | /system/bin/head -n 1)",
-    marker("bridge_path"), 'if [ -n "$relay_android_apk" ]; then printf "reported\\n"; else printf "not-reported\\n"; fi',
+    // pm path may hide a package whose adopted storage volume is absent. In that
+    // case consult only this package's metadata, and never emit its code path.
+    marker("bridge_path"),
+    'if [ -n "$relay_android_apk" ]; then printf "reported\\n"; else',
+    '  relay_android_record=$(/system/bin/dumpsys package ' + ANDROID_INPUT_PACKAGE + " | /system/bin/sed -n 's/^[[:space:]]*codePath=//p' | /system/bin/head -n 1)",
+    '  case "$relay_android_record" in /mnt/expand/*) if [ ! -e "$relay_android_record" ]; then printf "unavailable-adopted-record\\n"; else printf "not-reported\\n"; fi ;; *) printf "not-reported\\n" ;; esac',
+    'fi',
     marker("bridge_sha"),
     'if [ -n "$relay_android_apk" ]; then ' + TOYBOX + ' sha256sum "$relay_android_apk"; fi',
     ""
@@ -647,7 +653,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
         if (value.locked === true) state.reason = "Android keyguard is active; no computer action will unlock or bypass it.";
         else if (value.interactive === false) state.reason = "Android is asleep or not interactive; no automatic wake gesture is sent.";
         else if (!state.available) state.reason = "Native Android input or its root watchdog is unavailable.";
-        else if (bridgeApkUnreadable(value)) state.reason = "Android reports a Unicode bridge APK path, but its digest cannot be read. Check package storage before setup.";
+        else if (bridgeApkUnreadable(value)) state.reason = "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.";
         else if (!state.unicodeText) state.reason = "Touch and keys are available; computer_setup installs the bundled Unicode bridge.";
         else if (value.locked === undefined) state.reason = "This Android ROM did not report a recognized keyguard state; lock status is unknown.";
         return state;
@@ -670,7 +676,7 @@ export function createAndroidBackend(runtime: AndroidBackendRuntime = {}): Compu
         // A stale package record on an unavailable storage volume is not an absent package.
         // Keep this distinction read-only and fail before any package manager mutation.
         if (bridgeApkUnreadable(value)) throw new ComputerError("android_bridge_apk_unreadable",
-          "Android reports a Unicode bridge APK path, but its digest cannot be read. Check package storage before setup.",
+          "Android reports a Unicode bridge package path, but its APK digest cannot be read. Check package storage before setup.",
           { mayHaveApplied: false });
         if (!bridgeBundled()) throw new ComputerError("android_bridge_not_bundled", "This build does not contain a signed Android input bridge.");
         const apk = Buffer.from(bridge.base64, "base64");
