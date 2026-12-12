@@ -386,7 +386,9 @@ function probeScript(expectedAppId?: string, focusRequest?: string): string {
     '  case "$relay_android_record" in /mnt/expand/*) if [ ! -e "$relay_android_record" ]; then printf "unavailable-adopted-record\\n"; else printf "not-reported\\n"; fi ;; *) printf "not-reported\\n" ;; esac',
     'fi',
     marker("bridge_sha"),
-    'if [ -n "$relay_android_apk" ]; then ' + TOYBOX + ' sha256sum "$relay_android_apk"; fi',
+    // An unreadable digest is a capability result, not a failed root probe.
+    // Discard partial output and path-bearing stderr, but preserve the watchdog.
+    'if [ -n "$relay_android_apk" ]; then if relay_android_digest=$(' + TOYBOX + ' sha256sum "$relay_android_apk" 2>/dev/null); then printf "%s\\n" "$relay_android_digest"; fi; fi',
     ""
   ].join("\n") + (expectedAppId ? "\n" + androidFocusGuardScript(expectedAppId, focusRequest!)
     + "\nprintf '\\n__RELAY_ANDROID_bound_app__\\n'\nprintf '%s\\n' " + quote(requiredAndroidAppId(expectedAppId)) + "\n" : "");
