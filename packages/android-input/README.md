@@ -19,14 +19,13 @@ All root action commands have an Android-side timeout. A Termux su-client exit a
 
 ## Build and signing
 
-Build only in CT102's dedicated relay-cua-build-20261123 container:
+Effective 2026-12-09: build and test only in an authorized cloud development environment or cloud CI, never on doesvm/PVE or its local VMs, CTs (including CT102), or containers. The former CT102 build container is historical evidence, not a current execution target. Run the following only in the authorized cloud checkout with the required toolchain and approved signing service/identity available:
 
 ~~~sh
-sudo -n /usr/sbin/pct exec 102 -- docker exec -w /workspace relay-cua-build-20261123 \
-  python3 packages/android-input/build.py
+python3 packages/android-input/build.py
 ~~~
 
-The initial signing identity was created with the explicit --create-signing-key option. It lives under /root/.local/share/relay-cua-signing inside the private container home (directory 0700, key/password 0600); deployment operations also retain a private named-volume backup. Never copy signing secrets into the shared worktree or logs. Reuse this identity for all bridge upgrades.
+The initial signing identity was created with the explicit --create-signing-key option in the former private build container; its protected historical backup remains subject to the original custody rules. Reuse the same signing identity for all bridge upgrades through an explicitly authorized cloud signing arrangement. Do not read, export, upload, or relocate private signing material merely to move development to the cloud. If that arrangement is unavailable, preserve the existing signed artifact and record the signing blocker; do not generate a replacement production key or fall back to local building. Never copy signing secrets into worktrees or logs.
 
 Build requirements: JDK 17, /opt/android-sdk/platforms/android-35/android.jar, and build-tools/35.0.0. The build uses aapt2, javac, d8, zipalign, and apksigner, with no third-party APK or Gradle dependency. Minimum Android API is 23. Each build retains a new output directory and receipt under .tmp/android-input-build; it does not delete old files. The previous generated TypeScript module is archived there before replacement.
 
@@ -34,16 +33,15 @@ A verified signed APK is embedded as base64 and SHA256 in packages/device/src/co
 
 ## Validation status and real-device acceptance
 
-19 backend unit tests run in the development container:
+The initial 19 backend unit tests ran in the former development container. Run the current suite in the authorized cloud checkout:
 
 ~~~sh
-sudo -n /usr/sbin/pct exec 102 -- docker exec -w /workspace relay-cua-build-20261123 \
-  npx vitest run packages/device/test/computer-android.test.ts
+npx vitest run packages/device/test/computer-android.test.ts
 ~~~
 
 They cover geometry/rotation, setup-only installation, Unicode/base64 isolation, exact acknowledgements, no automatic replay, cancellation cleanup, screenshot scaling and unsupported-action reporting. These are controlled tests, not proof of Android hardware behavior.
 
-The real-device harness is packages/device/manual/android-computer-smoke.ts. Bundle it in the development container with esbuild for node/cjs, then transfer the resulting standalone file to the authorized Android device. Run it only after the device is online and deployment coordination permits the explicit setup:
+The real-device harness is packages/device/manual/android-computer-smoke.ts. Bundle it in the authorized cloud environment with esbuild for node/cjs, then transfer the resulting standalone file to the authorized Android device. Run it only after the device is online and deployment coordination permits the explicit setup:
 
 ~~~sh
 node android-computer-smoke.cjs --setup --out "$HOME/.mcp-relay/computer-test-YYYYMMDD-HHMMSS"

@@ -1,5 +1,7 @@
 # Device 0.1.9 release procedure
 
+> Historical procedure. As of 2026-12-09, the local CT102/PVE development and research-test instructions below are superseded by the cloud-only policy in [computer-use.md](computer-use.md#evidence). They are retained as historical provenance, not instructions to resume local execution. Normal PVE VM hosting and authorized physical-device deployment are unaffected.
+
 This procedure covers the standalone HTTPS device channel. Building a bundle,
 passing CI, publishing the channel, and observing an upgraded device are separate
 steps. Keep the final release receipt and each device's acceptance or deferred

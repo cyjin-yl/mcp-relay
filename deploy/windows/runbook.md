@@ -1,5 +1,7 @@
 # Windows deferred relay installation
 
+> Historical 0.1.7 migration example. As of 2026-12-11, the frozen hashes, URLs and executable examples below are provenance, not a current installation authorization. Never execute or re-arm them against a current device. Any new authorized attempt must use the device owner's current invocation, verified official HTTPS stable artifacts, fresh native acceptance and all device-level hold/lease/execution guards; npm registry evidence is independent. Do not downgrade a healthy newer worker or bypass existing checks. As of 2026-12-09, development, builds and research tests run only in authorized cloud environments; PVE remains a thin operational layer.
+
 This runbook performs the one-time migration from a legacy npm relay to the managed standalone launcher. The running launcher subsequently checks the HTTPS release channel and updates its supervisor and worker. Use the already trusted SSH account on the deployment host. The destination address and account belong in the private job configuration, not in this document.
 
 `deploy/windows/deferred-install.py` executes one bounded attempt. It is not a scheduler. Each attempt must have a fixed deadline. A condition watcher may schedule another bounded attempt after temporary unavailability; it stops on success or a blocked/failed result. The script defaults to a plan; `--execute` runs it, and `--mode Install` explicitly permits the previously authorized migration. `--mode Stage --execute` transfers, verifies and tests without changing the active startup entry.
