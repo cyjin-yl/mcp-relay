@@ -197,13 +197,16 @@ describe("Android computer backend", () => {
     expect(test.calls.every(call => !Buffer.isBuffer(call.input))).toBe(true);
     expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
   });
-  it("reports a stale APK path without attempting installation or changing the IME", async () => {
+  it.each(["reported", "unavailable-adopted-record"])("reports a stale APK path (%s) without attempting installation or changing the IME", async status => {
     const test = fixture({ installed: false, probe: () => ok(probe(false)
-      .replace("__RELAY_ANDROID_bridge_path__\nnot-reported", "__RELAY_ANDROID_bridge_path__\nreported")) });
+      .replace("__RELAY_ANDROID_bridge_path__\nnot-reported", "__RELAY_ANDROID_bridge_path__\n" + status)) });
     const info = await test.backend.inspect(context);
     expect(info).toMatchObject({ available: true, unicodeText: false,
       details: { unicodeBridgeInstalled: false, unicodeBridgeApkUnreadable: true } });
     expect(info.reason).toContain("digest cannot be read");
+    await expect(test.backend.act({ type: "text", text: "中文" }, display, context)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { mayHaveApplied: false }
+    });
     await expect(test.backend.setup!(context)).rejects.toMatchObject({
       code: "android_bridge_apk_unreadable", details: { phase: "preflight", mayHaveApplied: false }
     });
