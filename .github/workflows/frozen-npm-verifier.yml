@@ -25,3 +25,43 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/test-verify-frozen-npm.py
+
+  # One-time cross-run evidence for PR #15; remove before merging this workflow.
+  # This job never builds, installs or publishes the candidate.
+  frozen-015:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/frozen-npm-verifier'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download exact existing candidate ZIP (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/cyjin-yl/mcp-relay/actions/artifacts/16624549884/zip > "$RUNNER_TEMP/relay-candidate.zip"
+      - name: Check frozen ZIP and pass only exact tgz to verifier
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          source = root / "relay-candidate.zip"
+          expected = "51dd0bebdb17b5eb080fd35e27dcafe2466c0b63e62c59a5ca8f85a9939f8f2a"
+          if source.stat().st_size != 840818 or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+              raise SystemExit("candidate ZIP mismatch")
+          with zipfile.ZipFile(source) as z:
+              candidates = [i for i in z.infolist() if i.filename.endswith(".tgz")]
+              if len(candidates) != 1 or candidates[0].file_size != 407808:
+                  raise SystemExit("unexpected tgz member")
+              (root / "relay-frozen.tgz").write_bytes(z.read(candidates[0]))
+          PY
+          python3 scripts/verify-frozen-npm.py "$RUNNER_TEMP/relay-frozen.tgz" \
+            --version 0.1.15 --archive-bytes 407808 \
+            --archive-sha256 5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7 \
+            --archive-sri 'sha512-/heOsXUAwtlcnCtlarwUvTER8ENhHHiwT0DRZtZh2XzsEK/Ol9oaewA/7de+43aKcTT+EZXQdPlV/EZi/EeWfg==' \
+            --cli-sha256 00701674643c936fc86489998b8d6a2ef3d0a0be922f2008eb5b5cd688795713 \
+            --notice-sha256 a1f9a7f1c7ccb14d59a6614e1f2033ae587da6d68fe67e40cd2ff3e88b85b659
