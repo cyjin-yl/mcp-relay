@@ -1,100 +1,278 @@
 name: Publish device agent to npm
 
-# Trusted publishing (OIDC): the npm package must list this exact workflow
-# filename as a trusted publisher on npmjs.com. No npm token is used or stored.
-
+# Keep this filename: npm trusted publishing is bound to it.
+# Dispatch only after external native/release acceptance of the exact pins.
+# The GitHub artifact head_sha is the PR head, not necessarily its checkout
+# revision. For PR artifacts the acceptance evidence must also bind the actual
+# checkout revision/tree. This workflow is not a substitute for native gates.
 on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Exact source commit to build and publish (the accepted release commit)
+        description: Accepted source head SHA (must be in main history)
         required: true
         type: string
       version:
-        description: Exact package version to publish (must equal packages/device/package.json at source_ref)
+        description: Exact stable package version
         required: true
         type: string
       expected_bundle_sha256:
-        description: Accepted SHA-256 of packages/device/dist/cli.cjs
+        description: Accepted CLI SHA256
+        required: true
+        type: string
+      artifact_id:
+        description: ID of the successful Wayland frozen candidate artifact
+        required: true
+        type: string
+      expected_zip_sha256:
+        description: Accepted candidate ZIP SHA256
+        required: true
+        type: string
+      expected_archive_bytes:
+        description: Accepted npm tgz byte count
+        required: true
+        type: string
+      expected_archive_sha256:
+        description: Accepted npm tgz SHA256
+        required: true
+        type: string
+      expected_archive_sri:
+        description: Accepted npm tgz SHA512 SRI
+        required: true
+        type: string
+      expected_notice_sha256:
+        description: Accepted Windows NOTICE SHA256
         required: true
         type: string
       dry_run:
-        description: Build, bind the accepted bundle and run npm publish --dry-run without publishing
+        description: Verify and dry-run without OIDC or publication
         required: false
         type: boolean
-        default: false
+        default: true
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 concurrency:
   group: npm-publish
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish with trusted publishing
+  verify:
+    if: github.repository == 'cyjin-yl/mcp-relay' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.freeze.outputs.artifact-id }}
+      artifact_digest: ${{ steps.freeze.outputs.artifact-digest }}
+    env:
+      SOURCE_REF: ${{ inputs.source_ref }}
+      VERSION: ${{ inputs.version }}
+      CANDIDATE_ID: ${{ inputs.artifact_id }}
+      ZIP_SHA: ${{ inputs.expected_zip_sha256 }}
+      ARCHIVE_BYTES: ${{ inputs.expected_archive_bytes }}
+      ARCHIVE_SHA: ${{ inputs.expected_archive_sha256 }}
+      ARCHIVE_SRI: ${{ inputs.expected_archive_sri }}
+      CLI_SHA: ${{ inputs.expected_bundle_sha256 }}
+      NOTICE_SHA: ${{ inputs.expected_notice_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ github.sha }}
+      - name: Check candidate identity and accepted source ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$CANDIDATE_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$ZIP_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,7}$ ]]
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_REF...$GITHUB_SHA" --jq '.status')"
+          [[ "$status" == ahead || "$status" == identical ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CANDIDATE_ID" > "$RUNNER_TEMP/candidate.json"
+          run_id="$(python3 - <<'PY'
+          import json, os, pathlib
+          a = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "candidate.json").read_text())
+          w = a["workflow_run"]
+          assert a["id"] == int(os.environ["CANDIDATE_ID"])
+          assert a["name"] == "wayland-release-candidate" and a["expired"] is False
+          assert a["digest"] == "sha256:" + os.environ["ZIP_SHA"]
+          assert 0 < a["size_in_bytes"] <= 16 * 1024 * 1024
+          assert w["head_sha"] == os.environ["SOURCE_REF"]
+          assert w["repository_id"] == w["head_repository_id"] == int(os.environ["GITHUB_REPOSITORY_ID"])
+          assert isinstance(w["id"], int) and w["id"] > 0
+          print(w["id"])
+          PY
+          )"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > "$RUNNER_TEMP/candidate-run.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          r = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "candidate-run.json").read_text())
+          assert r["status"] == "completed" and r["conclusion"] == "success"
+          assert r["path"].split("@", 1)[0] == ".github/workflows/wayland-portal.yml"
+          assert r["head_sha"] == os.environ["SOURCE_REF"]
+          assert r["event"] in {"push", "pull_request", "workflow_dispatch"}
+          assert r["head_repository"]["id"] == int(os.environ["GITHUB_REPOSITORY_ID"])
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CANDIDATE_ID/zip" > "$RUNNER_TEMP/candidate.zip"
+      - name: Verify exact frozen tarball without executing it
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          source = root / "candidate.zip"
+          assert 0 < source.stat().st_size <= 16 * 1024 * 1024
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == os.environ["ZIP_SHA"]
+          expected = "cyjin-mcp-relay-" + os.environ["VERSION"] + ".tgz"
+          with zipfile.ZipFile(source) as z:
+              members = [i for i in z.infolist() if i.filename.endswith(".tgz")]
+              assert len(members) == 1 and members[0].filename == expected
+              assert members[0].file_size == int(os.environ["ARCHIVE_BYTES"]) <= 16 * 1024 * 1024
+              (root / "release.tgz").write_bytes(z.read(members[0]))
+          PY
+          python3 scripts/verify-frozen-npm.py "$RUNNER_TEMP/release.tgz" \
+            --version "$VERSION" --archive-bytes "$ARCHIVE_BYTES" \
+            --archive-sha256 "$ARCHIVE_SHA" --archive-sri "$ARCHIVE_SRI" \
+            --cli-sha256 "$CLI_SHA" --notice-sha256 "$NOTICE_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '24'
+          node-version: '24.14.0'
+          package-manager-cache: false
+      - name: Dry run the frozen archive (no OIDC)
+        if: inputs.dry_run
+        run: |
+          set -euo pipefail
+          test "$(npm --version)" = 11.9.0
+          cd "$RUNNER_TEMP"
+          npm publish ./release.tgz --registry https://registry.npmjs.org --access public --tag latest --ignore-scripts --fetch-retries=0 --provenance=false --dry-run
+      - name: Transport only the verified bytes
+        if: '!inputs.dry_run'
+        id: freeze
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-npm-tarball
+          path: ${{ runner.temp }}/release.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: github.repository == 'cyjin-yl/mcp-relay' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCHIVE_BYTES: ${{ inputs.expected_archive_bytes }}
+      ARCHIVE_SHA: ${{ inputs.expected_archive_sha256 }}
+      TRANSPORT_ID: ${{ needs.verify.outputs.artifact_id }}
+      TRANSPORT_SHA: ${{ needs.verify.outputs.artifact_digest }}
+    steps:
+      # No checkout, build, dependency install or candidate code execution.
+      - name: Recheck exact bytes from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TRANSPORT_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$TRANSPORT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$TRANSPORT_ID" > "$RUNNER_TEMP/transport.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          a = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "transport.json").read_text())
+          assert a["name"] == "verified-npm-tarball" and a["expired"] is False
+          assert a["workflow_run"]["id"] == int(os.environ["GITHUB_RUN_ID"])
+          assert a["digest"] == "sha256:" + os.environ["TRANSPORT_SHA"]
+          assert 0 < a["size_in_bytes"] <= 16 * 1024 * 1024
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$TRANSPORT_ID/zip" > "$RUNNER_TEMP/transport.zip"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          source = root / "transport.zip"
+          assert 0 < source.stat().st_size <= 16 * 1024 * 1024
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == os.environ["TRANSPORT_SHA"]
+          with zipfile.ZipFile(source) as z:
+              assert z.namelist() == ["release.tgz"]
+              assert z.getinfo("release.tgz").file_size == int(os.environ["ARCHIVE_BYTES"]) <= 16 * 1024 * 1024
+              data = z.read("release.tgz")
+          assert hashlib.sha256(data).hexdigest() == os.environ["ARCHIVE_SHA"]
+          (root / "release.tgz").write_bytes(data)
+          PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.14.0'
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      - name: Require an OIDC-capable npm CLI
+      - name: Refuse existing version or backwards latest before one PUT
         run: |
           set -euo pipefail
-          node --version
-          npm_version="$(npm --version)"
-          echo "npm $npm_version"
-          node -e 'const [major, minor, patch] = process.argv[1].split(".").map(Number); if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) { console.error("npm >= 11.5.1 is required for trusted publishing, found " + process.argv[1]); process.exit(1); }' "$npm_version"
-      - run: npm ci --no-audit --no-fund
-      - name: Build the standalone CLI
-        run: npm run build:publish -w packages/device
-      - name: Bind the accepted frozen bundle
-        env:
-          EXPECTED_VERSION: ${{ inputs.version }}
-          EXPECTED_SHA256: ${{ inputs.expected_bundle_sha256 }}
+          test "$(npm --version)" = 11.9.0
+          cd "$RUNNER_TEMP"
+          code="$(curl --silent --show-error --proto '=https' --max-time 30 --output exact.json --write-out '%{http_code}' "https://registry.npmjs.org/@cyjin%2Fmcp-relay/$VERSION")"
+          test "$code" = 404
+          curl --fail --silent --show-error --proto '=https' --max-time 30 'https://registry.npmjs.org/-/package/@cyjin%2Fmcp-relay/dist-tags' -o tags.json
+          python3 - <<'PY'
+          import json, os, re
+          def stable(v):
+              assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", v)
+              return tuple(map(int, v.split(".")))
+          assert stable(json.load(open("tags.json"))["latest"]) < stable(os.environ["VERSION"])
+          PY
+          test "$(sha256sum release.tgz | cut -d' ' -f1)" = "$ARCHIVE_SHA"
+          npm publish ./release.tgz --registry https://registry.npmjs.org --access public --tag latest --ignore-scripts --fetch-retries=0
+
+  readback:
+    needs: [verify, publish]
+    if: always() && needs.verify.result == 'success' && !inputs.dry_run && (needs.publish.result == 'success' || needs.publish.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCHIVE_BYTES: ${{ inputs.expected_archive_bytes }}
+      ARCHIVE_SHA: ${{ inputs.expected_archive_sha256 }}
+      ARCHIVE_SRI: ${{ inputs.expected_archive_sri }}
+      CLI_SHA: ${{ inputs.expected_bundle_sha256 }}
+      NOTICE_SHA: ${{ inputs.expected_notice_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Independently read the public registry; never retry publication
         run: |
           set -euo pipefail
-          actual="$(sha256sum packages/device/dist/cli.cjs | cut -d' ' -f1)"
-          echo "built bundle sha256: $actual"
-          test "$actual" = "$EXPECTED_SHA256"
-          node -e 'const p = require("./packages/device/package.json"); if (p.version !== process.env.EXPECTED_VERSION) throw new Error("package version " + p.version + " does not match " + process.env.EXPECTED_VERSION);'
-      - name: Exercise the built bundle
-        run: node packages/device/test/packaged-smoke.mjs packages/device/dist/cli.cjs
-      - name: Publish
-        if: ${{ !inputs.dry_run }}
-        run: npm publish -w packages/device --access public
-      - name: Dry run only
-        if: ${{ inputs.dry_run }}
-        run: npm publish -w packages/device --access public --dry-run
-      - name: Verify the published tarball carries the accepted bundle
-        if: ${{ !inputs.dry_run }}
-        env:
-          EXPECTED_SHA256: ${{ inputs.expected_bundle_sha256 }}
-        run: |
-          set -euo pipefail
-          rm -rf /tmp/verify && mkdir -p /tmp/verify
-          # The registry can take minutes to expose a version that was just
-          # published, so wait for the tarball instead of failing the run.
+          cd "$RUNNER_TEMP"
+          tarball="https://registry.npmjs.org/@cyjin/mcp-relay/-/mcp-relay-$VERSION.tgz"
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if npm pack "@cyjin/mcp-relay@${{ inputs.version }}" --pack-destination /tmp/verify --prefer-online; then
+            if curl --fail --silent --show-error --proto '=https' --max-time 15 "https://registry.npmjs.org/@cyjin%2Fmcp-relay/$VERSION" -o exact.json &&
+               curl --fail --silent --show-error --proto '=https' --max-time 15 'https://registry.npmjs.org/-/package/@cyjin%2Fmcp-relay/dist-tags' -o tags.json &&
+               curl --fail --silent --show-error --proto '=https' --max-time 15 "$tarball" -o published.tgz; then
               break
             fi
-            if [ "$attempt" = 10 ]; then
-              echo "published version ${{ inputs.version }} never became visible in the registry"
-              exit 1
-            fi
-            sleep 30
+            test "$attempt" != 10
+            sleep 20
           done
-          tar -xzf "/tmp/verify/cyjin-mcp-relay-${{ inputs.version }}.tgz" -C /tmp/verify package/dist/cli.cjs
-          published="$(sha256sum /tmp/verify/package/dist/cli.cjs | cut -d' ' -f1)"
-          echo "published bundle sha256: $published"
-          test "$published" = "$EXPECTED_SHA256"
+          python3 - <<'PY'
+          import json, os
+          exact = json.load(open("exact.json"))
+          version = os.environ["VERSION"]
+          assert exact["name"] == "@cyjin/mcp-relay" and exact["version"] == version
+          assert exact["dist"]["integrity"] == os.environ["ARCHIVE_SRI"]
+          assert exact["dist"]["tarball"] == "https://registry.npmjs.org/@cyjin/mcp-relay/-/mcp-relay-" + version + ".tgz"
+          assert json.load(open("tags.json"))["latest"] == version
+          PY
+          python3 "$GITHUB_WORKSPACE/scripts/verify-frozen-npm.py" published.tgz \
+            --version "$VERSION" --archive-bytes "$ARCHIVE_BYTES" \
+            --archive-sha256 "$ARCHIVE_SHA" --archive-sri "$ARCHIVE_SRI" \
+            --cli-sha256 "$CLI_SHA" --notice-sha256 "$NOTICE_SHA"
