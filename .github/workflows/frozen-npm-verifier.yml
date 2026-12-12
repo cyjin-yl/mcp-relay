@@ -65,3 +65,91 @@ jobs:
             --archive-sri 'sha512-/heOsXUAwtlcnCtlarwUvTER8ENhHHiwT0DRZtZh2XzsEK/Ol9oaewA/7de+43aKcTT+EZXQdPlV/EZi/EeWfg==' \
             --cli-sha256 00701674643c936fc86489998b8d6a2ef3d0a0be922f2008eb5b5cd688795713 \
             --notice-sha256 a1f9a7f1c7ccb14d59a6614e1f2033ae587da6d68fe67e40cd2ff3e88b85b659
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.14.0'
+          package-manager-cache: false
+      - name: Prove npm preserves the frozen attachment on loopback only
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, http.server, json, os, pathlib, shutil, subprocess, tempfile, threading, urllib.parse
+          archive = pathlib.Path(os.environ["RUNNER_TEMP"]) / "relay-frozen.tgz"
+          frozen = archive.read_bytes()
+          sha = hashlib.sha256(frozen).hexdigest()
+          sri = "sha512-" + base64.b64encode(hashlib.sha512(frozen).digest()).decode("ascii")
+          assert sha == "5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7"
+          assert len(frozen) == 407808
+          puts = []
+          class Registry(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *args):
+                  pass
+              def reply(self, status, obj):
+                  body = json.dumps(obj).encode()
+                  self.send_response(status)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def do_GET(self):
+                  self.reply(404, {"error": "not_found"})
+              def do_PUT(self):
+                  n = int(self.headers.get("Content-Length", "0"))
+                  if (urllib.parse.unquote(self.path) != "/@cyjin/mcp-relay"
+                          or not 0 < n < 2_000_000
+                          or self.headers.get("Authorization") != "Bearer local-fixture-only"):
+                      self.reply(400, {"error": "unexpected fixture request"})
+                      return
+                  puts.append(json.loads(self.rfile.read(n)))
+                  self.reply(201, {"ok": True})
+          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+              thread = threading.Thread(target=server.serve_forever, daemon=True)
+              thread.start()
+              try:
+                  port = server.server_address[1]
+                  registry = f"http://127.0.0.1:{port}/"
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = pathlib.Path(tmp)
+                      config = root / "npmrc"
+                      config.write_text(f"registry={registry}\n//127.0.0.1:{port}/:_authToken=local-fixture-only\n")
+                      global_config = root / "global-npmrc"
+                      global_config.touch()
+                      # No inherited npm configuration, GitHub/OIDC credentials, proxy or secrets.
+                      env = {"PATH": os.environ["PATH"], "HOME": tmp,
+                             "NPM_CONFIG_USERCONFIG": str(config),
+                             "NPM_CONFIG_GLOBALCONFIG": str(global_config),
+                             "NPM_CONFIG_CACHE": str(root / "cache")}
+                      npm = shutil.which("npm", path=env["PATH"])
+                      assert npm
+                      def call(args):
+                          return subprocess.run([npm, *args], cwd=tmp, env=env,
+                                                check=True, timeout=60, text=True,
+                                                stdout=subprocess.PIPE).stdout.strip()
+                      assert call(["--version"]) == "11.9.0"
+                      args = ["publish", str(archive), "--registry", registry,
+                              "--access", "public", "--tag", "latest",
+                              "--ignore-scripts", "--provenance=false", "--fetch-retries=0"]
+                      call([*args, "--dry-run"])
+                      assert not puts, "dry-run emitted PUT"
+                      call(args)
+                      assert len(puts) == 1, "expected one loopback PUT"
+                      request = puts[0]
+                      assert request["name"] == "@cyjin/mcp-relay"
+                      assert request["dist-tags"]["latest"] == "0.1.15"
+                      version = request["versions"]["0.1.15"]
+                      assert version["dist"]["integrity"] == sri
+                      attachments = request["_attachments"]
+                      assert len(attachments) == 1
+                      item = next(iter(attachments.values()))
+                      submitted = base64.b64decode(item["data"], validate=True)
+                      assert item["length"] == len(frozen)
+                      assert submitted == frozen, "npm altered candidate bytes"
+                      assert archive.read_bytes() == frozen, "input changed"
+                      print(json.dumps({"npm":"11.9.0", "node": "24.14.0",
+                                        "bytes":len(submitted), "sha256":sha, "sri":sri,
+                                        "dryRunPuts":0, "loopbackPuts":1,
+                                        "attachmentByteEqual":True}, sort_keys=True))
+              finally:
+                  server.shutdown()
+                  thread.join(timeout=5)
+          PY
