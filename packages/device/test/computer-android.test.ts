@@ -20,6 +20,7 @@ function probe(installed = true, combo = true, real = "1200 x 2000", rotation = 
     display: 'mDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, real ' + real + ", rotation " + rotation + ", type BUILT_IN}",
     window: "mCurrentFocus=Window{11 u0 dev.cyjin.mcprelay.input/.ProbeActivity}",
     policy, power, size: "Physical size: 1200x2000", ime_selected: selected, ime_enabled: "org.example.keyboard/.Ime",
+    bridge_path: installed ? "reported" : "not-reported",
     bridge_sha: installed ? bridge.sha256 + " /data/app/bridge/base.apk" : ""
   };
   return Object.entries(fields).map(([key, value]) => "__RELAY_ANDROID_" + key + "__\n" + value).join("\n") + "\n";
@@ -198,7 +199,7 @@ describe("Android computer backend", () => {
   });
   it("reports a stale APK path without attempting installation or changing the IME", async () => {
     const test = fixture({ installed: false, probe: () => ok(probe(false)
-      .replace("__RELAY_ANDROID_bridge_sha__", "__RELAY_ANDROID_bridge_path__\nreported\n__RELAY_ANDROID_bridge_sha__")) });
+      .replace("__RELAY_ANDROID_bridge_path__\nnot-reported", "__RELAY_ANDROID_bridge_path__\nreported")) });
     const info = await test.backend.inspect(context);
     expect(info).toMatchObject({ available: true, unicodeText: false,
       details: { unicodeBridgeInstalled: false, unicodeBridgeApkUnreadable: true } });
