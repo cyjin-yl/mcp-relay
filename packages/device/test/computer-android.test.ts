@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -212,6 +213,31 @@ describe("Android computer backend", () => {
     });
     expect(test.calls.some(call => Buffer.isBuffer(call.input))).toBe(false);
     expect(test.calls.some(call => /ime (?:enable|set|disable)\b/.test(String(call.input)))).toBe(false);
+  });
+  it.skipIf(process.platform === "win32")("keeps the actual unbound digest shell fragment successful on read failure", async () => {
+    const unbound: NativeContext = { timeoutMs: 30000 };
+    const test = fixture({ installed: false, probe: spec => {
+      const line = String(spec.input).split("\n").find(value => value.includes('sha256sum "$relay_android_apk"'));
+      expect(line).toBeDefined();
+      // Execute the emitted shell fragment, with only the absolute toybox path
+      // replaced by a fixture that simulates a failing digest and partial output.
+      const shell = spawnSync("/bin/sh", ["-c", [
+        'relay_android_apk=/fixture/unavailable/base.apk',
+        'relay_fixture_toybox() { printf "partial"; printf "private-path" >&2; return 1; }',
+        line!.replace("/system/bin/toybox", "relay_fixture_toybox")
+      ].join("\n")], { encoding: "utf8" });
+      expect(shell.status).toBe(0);
+      expect(shell.stdout).toBe("");
+      expect(shell.stderr).toBe("");
+      return ok(probe(false).replace("__RELAY_ANDROID_bridge_path__\nnot-reported",
+        "__RELAY_ANDROID_bridge_path__\nreported"), shell.status!);
+    } });
+    expect(await test.backend.inspect(unbound)).toMatchObject({ available: true, unicodeText: false,
+      details: { unicodeBridgeApkUnreadable: true } });
+    await expect(test.backend.setup!(unbound)).rejects.toMatchObject({
+      code: "android_bridge_apk_unreadable", details: { phase: "preflight", mayHaveApplied: false }
+    });
+    expect(test.calls.some(call => Buffer.isBuffer(call.input))).toBe(false);
   });
   it("installs the verified APK once using Android's stdin option boundary", async () => {
     let installed = false;
