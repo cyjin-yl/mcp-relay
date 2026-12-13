@@ -66,6 +66,9 @@ def verify(data, *, version, archive_bytes, archive_sha256, archive_sri,
     require(manifest.get("repository") == {"type": "git", "url": REPO, "directory": "packages/device"}, "package repository mismatch")
     require(manifest.get("bin") == {"mcp-relay": "./bin/mcp-relay.cjs"}, "package bin mismatch")
     require(manifest.get("main") == "./dist/cli.cjs", "package main mismatch")
+    # npm publish honors manifest publishConfig; accepted archives must not override
+    # the workflow registry, tag, access, provenance, retries or other options.
+    require("publishConfig" not in manifest, "unexpected publishConfig")
     scripts = manifest.get("scripts", {})
     require(isinstance(scripts, dict), "invalid scripts")
     require(not set(scripts).intersection({"prepublish", "prepublishOnly", "prepack", "prepare", "postpack", "publish", "postpublish"}), "unexpected publish lifecycle")
