@@ -107,6 +107,15 @@ class FrozenNpmTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.check(self.pack())
 
+    def test_publish_config_is_never_accepted(self):
+        for config in ({}, None, {"registry": "https://example.invalid"},
+                       {"tag": "next"}, {"access": "restricted"},
+                       {"ignore-scripts": False}, {"fetch-retries": 2}):
+            self.files["package/package.json"] = json.dumps(
+                self.manifest | {"publishConfig": config}).encode()
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, "unexpected publishConfig"):
+                self.check(self.pack())
+
     def test_duplicate_json_keys(self):
         self.files["package/package.json"] = b'{"name":"wrong","name":"@cyjin/mcp-relay"}'
         with self.assertRaisesRegex(ValueError, "duplicate manifest key"):
