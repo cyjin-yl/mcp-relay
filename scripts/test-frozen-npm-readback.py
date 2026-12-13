@@ -50,7 +50,7 @@ assert sys.argv[1:] == ["20"]
 
 class ReadbackTests(unittest.TestCase):
     def run_case(self, name, *, failures=None, exact_patch=None, exact_raw=None,
-                 tags=None, corrupt=False, success=False, counts=(1,1,1)):
+                 tags=None, corrupt=False, tarball_url=URL, success=False, counts=(1,1,1)):
         with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixture = Fixture()
@@ -58,7 +58,7 @@ class ReadbackTests(unittest.TestCase):
             archive = fixture.pack()
             pins = fixture.pins(archive)
             exact = {"name": NAME, "version": VERSION, "dist": {
-                "integrity": pins["archive_sri"], "tarball": URL}}
+                "integrity": pins["archive_sri"], "tarball": tarball_url}}
             exact.update(exact_patch or {})
             (root / "fixture-exact").write_text(json.dumps(exact) if exact_raw is None else exact_raw)
             (root / "fixture-tags").write_text(json.dumps({"latest": VERSION}) if tags is None else tags)
@@ -100,7 +100,7 @@ class ReadbackTests(unittest.TestCase):
         self.run_case("wrong name", exact_patch={"name": "wrong"})
         self.run_case("wrong version", exact_patch={"version": "1.2.4"})
         self.run_case("wrong integrity", exact_patch={"dist": {"integrity": "sha512-bad","tarball": URL}})
-        self.run_case("wrong origin", exact_patch={"dist": {"integrity": "sha512-bad","tarball": "https://example.invalid/a.tgz"}})
+        self.run_case("wrong origin", tarball_url="https://example.invalid/a.tgz")
         self.run_case("malformed exact", exact_raw="{")
         self.run_case("missing latest", tags="{}")
         self.run_case("older latest", tags='{"latest":"1.2.2"}')
