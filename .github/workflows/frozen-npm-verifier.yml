@@ -69,3 +69,83 @@ jobs:
           end
           puts 'Publisher policy and shell syntax checks passed'
           RUBY
+
+  # Temporary real-candidate transport fixture. Remove both jobs before merge.
+  # No production dispatch, OIDC or registry write. Exercise the actual draft scripts.
+  transport-source:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/frozen-npm-verifier'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.freeze.outputs.artifact-id }}
+      artifact_digest: ${{ steps.freeze.outputs.artifact-digest }}
+    env:
+      VERSION: '0.1.15'
+      ZIP_SHA: '51dd0bebdb17b5eb080fd35e27dcafe2466c0b63e62c59a5ca8f85a9939f8f2a'
+      ARCHIVE_BYTES: '407808'
+      ARCHIVE_SHA: '5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7'
+      ARCHIVE_SRI: 'sha512-/heOsXUAwtlcnCtlarwUvTER8ENhHHiwT0DRZtZh2XzsEK/Ol9oaewA/7de+43aKcTT+EZXQdPlV/EZi/EeWfg=='
+      CLI_SHA: '00701674643c936fc86489998b8d6a2ef3d0a0be922f2008eb5b5cd688795713'
+      NOTICE_SHA: 'a1f9a7f1c7ccb14d59a6614e1f2033ae587da6d68fe67e40cd2ff3e88b85b659'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read original frozen candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/cyjin-yl/mcp-relay/actions/artifacts/16624549884/zip > "$RUNNER_TEMP/candidate.zip"
+      - name: Run draft verifier step verbatim
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'w = YAML.safe_load(File.read(".github/workflows/npm-publish.yml")); puts w.fetch("jobs").fetch("verify").fetch("steps").find {|s| s["name"] == "Verify exact frozen tarball without executing it"}.fetch("run")' > "$RUNNER_TEMP/verify.sh"
+          bash "$RUNNER_TEMP/verify.sh"
+      - name: Transport only the verified bytes
+        id: freeze
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-npm-tarball
+          path: ${{ runner.temp }}/release.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  transport-sink:
+    needs: transport-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ARCHIVE_BYTES: '407808'
+      ARCHIVE_SHA: '5e4a60cfd00e3450e858127948281ea25ba0f576ab6126c932d7b881507882e7'
+      TRANSPORT_ID: ${{ needs.transport-source.outputs.artifact_id }}
+      TRANSPORT_SHA: ${{ needs.transport-source.outputs.artifact_digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run exact draft transport receipt step without OIDC
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'w = YAML.safe_load(File.read(".github/workflows/npm-publish.yml")); puts w.fetch("jobs").fetch("publish").fetch("steps").find {|s| s["name"] == "Recheck exact bytes from this run"}.fetch("run")' > "$RUNNER_TEMP/transport.sh"
+          bash "$RUNNER_TEMP/transport.sh"
+          test "$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1)" = "$ARCHIVE_SHA"
+          rm "$RUNNER_TEMP/release.tgz"
+          bad=$(printf '%064d' 0)
+          if ARCHIVE_SHA="$bad" bash "$RUNNER_TEMP/transport.sh"; then
+            echo "Wrong archive digest accepted"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/release.tgz"
+          if TRANSPORT_SHA="$bad" bash "$RUNNER_TEMP/transport.sh"; then
+            echo "Wrong transport digest accepted"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/release.tgz"
+          echo 'Real cross-job artifact accepted; both incorrect digest cases rejected; no publication.'
