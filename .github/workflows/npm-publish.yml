@@ -234,7 +234,9 @@ jobs:
     needs: [verify, publish]
     if: always() && needs.verify.result == 'success' && !inputs.dry_run && (needs.publish.result == 'success' || needs.publish.result == 'failure')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Ten attempts can consume 630s (3 x 15s curl, 9 x 20s sleeps).
+    # Leave room for checkout and the final local verification.
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
