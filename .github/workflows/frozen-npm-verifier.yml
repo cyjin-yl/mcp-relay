@@ -57,6 +57,8 @@ jobs:
           recovery_events = recovery['on'] || recovery[true]
           check(recovery_events.keys.sort == %w[workflow_call workflow_dispatch], 'recovery must only run manually or by explicit call')
           check(recovery['permissions'] == {'contents'=>'read'}, 'recovery is read-only')
+          check(w['run-name'] == 'npm-publish ' + '$' + '{{ inputs.version }}' + ' ' + '$' + '{{ inputs.expected_archive_sha256 }}' + ' ' + "$" + "{{ inputs.dry_run && 'dry-run' || 'publish' }}", 'publish run identity must distinguish dry run and bind version/archive')
+          check(recovery['run-name'] == 'npm-readback ' + '$' + '{{ inputs.version }}' + ' ' + '$' + '{{ inputs.expected_archive_sha256 }}', 'recovery run identity must bind the same version/archive')
           check(recovery['jobs'].keys == ['readback'], 'recovery must have exactly one read-only job')
           readback = recovery['jobs']['readback']
           check(readback['permissions'] == {'contents'=>'read'}, 'recovery job is read-only')

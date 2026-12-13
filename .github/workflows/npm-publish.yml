@@ -1,4 +1,5 @@
 name: Publish device agent to npm
+run-name: "npm-publish ${{ inputs.version }} ${{ inputs.expected_archive_sha256 }} ${{ inputs.dry_run && 'dry-run' || 'publish' }}"
 
 # Keep this filename: npm trusted publishing is bound to it.
 # Dispatch only after external native/release acceptance of the exact pins.

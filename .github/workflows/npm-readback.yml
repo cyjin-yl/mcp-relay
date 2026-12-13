@@ -1,4 +1,5 @@
 name: Independently verify published npm archive
+run-name: "npm-readback ${{ inputs.version }} ${{ inputs.expected_archive_sha256 }}"
 
 # A recovery path for an already recorded publication transaction.
 # Copy exact accepted pins from the existing durable transaction, never from
