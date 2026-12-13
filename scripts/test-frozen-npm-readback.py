@@ -42,7 +42,12 @@ if previous.count(kind) < failures.get(kind, 0):
     sys.exit(22)
 out = Path(a[a.index("-o")+1])
 assert out.name == {"exact":"exact.json","tags":"tags.json","tarball":"published.tgz"}[kind]
-out.write_bytes(Path("fixture-" + kind).read_bytes())
+data = Path("fixture-" + kind).read_bytes()
+if kind == "tarball":
+    assert a[a.index("--max-filesize")+1] == os.environ["ARCHIVE_BYTES"]
+    if len(data) > int(os.environ["ARCHIVE_BYTES"]):
+        sys.exit(63)
+out.write_bytes(data)
 """
 FAKE_SLEEP = """import sys
 assert sys.argv[1:] == ["20"]
@@ -50,7 +55,8 @@ assert sys.argv[1:] == ["20"]
 
 class ReadbackTests(unittest.TestCase):
     def run_case(self, name, *, failures=None, exact_patch=None, exact_raw=None,
-                 tags=None, corrupt=False, tarball_url=URL, success=False, counts=(1,1,1)):
+                 tags=None, corrupt=False, oversized=False, tarball_url=URL,
+                 input_patch=None, success=False, counts=(1,1,1)):
         with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixture = Fixture()
@@ -62,7 +68,8 @@ class ReadbackTests(unittest.TestCase):
             exact.update(exact_patch or {})
             (root / "fixture-exact").write_text(json.dumps(exact) if exact_raw is None else exact_raw)
             (root / "fixture-tags").write_text(json.dumps({"latest": VERSION}) if tags is None else tags)
-            (root / "fixture-tarball").write_bytes(archive + b"corrupt" if corrupt else archive)
+            data = bytes([archive[0] ^ 1]) + archive[1:] if corrupt else archive
+            (root / "fixture-tarball").write_bytes(data + b"oversized" if oversized else data)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             (bin_dir / "python3").symlink_to(sys.executable)
@@ -78,9 +85,10 @@ class ReadbackTests(unittest.TestCase):
                 "CLI_SHA": pins["cli_sha256"], "NOTICE_SHA": pins["notice_sha256"],
                 "FAILURES": json.dumps(failures or {}),
             }
+            env.update(input_patch or {})
             result = subprocess.run([shutil.which("bash"), "-c", SCRIPT], cwd=root,
                                     env=env, capture_output=True, text=True, timeout=30)
-            calls = (root / "calls").read_text().splitlines()
+            calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
             self.assertEqual(tuple(calls.count(k) for k in ("exact","tags","tarball")),
                              counts, result.stderr)
             self.assertEqual(result.returncode == 0, success, result.stderr)
@@ -107,6 +115,18 @@ class ReadbackTests(unittest.TestCase):
         self.run_case("newer latest", tags='{"latest":"1.2.4"}')
         self.run_case("malformed tags", tags="{")
         self.run_case("wrong downloaded bytes", corrupt=True)
+        self.run_case("oversized download", oversized=True, counts=(10,10,10))
+
+    def test_invalid_recovery_pins_make_no_requests(self):
+        for key, value in [
+            ("VERSION", "1.2.{3,4}"), ("VERSION", "../dist-tags"),
+            ("VERSION", "01.2.3"), ("VERSION", "1.2.3-rc.1"),
+            ("ARCHIVE_BYTES", "0"), ("ARCHIVE_BYTES", "016"),
+            ("ARCHIVE_BYTES", "16777217"), ("ARCHIVE_BYTES", "1+2"),
+            ("ARCHIVE_SHA", "bad"), ("CLI_SHA", "bad"), ("NOTICE_SHA", "bad"),
+            ("ARCHIVE_SRI", "sha512-bad"),
+        ]:
+            self.run_case(f"invalid {key}: {value}", input_patch={key: value}, counts=(0,0,0))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
