@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,6 +20,12 @@ await build({
 });
 const bytes = readFileSync(output);
 const version = JSON.parse(readFileSync(resolve(root, "packages/device/package.json"), "utf8")).version;
+const runtimeVersion = execFileSync(process.execPath, [output, "--version"], {
+  encoding: "utf8", timeout: 10000
+}).trim();
+if (runtimeVersion !== version) {
+  throw new Error(`Device CLI version mismatch: expected ${version}, got ${runtimeVersion}`);
+}
 const sha256 = createHash("sha256").update(bytes).digest("hex");
 const release = resolve(root, "release/device", version);
 mkdirSync(release, { recursive: true });
