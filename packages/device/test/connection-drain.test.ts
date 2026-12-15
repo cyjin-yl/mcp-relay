@@ -270,3 +270,46 @@ it("defers an update while isolated workspace cleanup is pending and permits it 
     expect(await f.ipc.wait("relay:drained")).toMatchObject({ requestId: "after-cleanup" });
   } finally { await f.cleanup(); }
 });
+
+it.each([true, false])("reconnects a silent websocket (initially registered: %s)", async (registerFirst) => {
+  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("missing listener");
+  const abort = new AbortController();
+  const firstClosed = Promise.withResolvers<number>();
+  const secondRegistered = Promise.withResolvers<void>();
+  let connections = 0;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  server.on("connection", (socket) => {
+    const connection = ++connections;
+    if (connection === 1) socket.once("close", firstClosed.resolve);
+    socket.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "hello" && (connection !== 1 || registerFirst)) {
+        socket.send(JSON.stringify({ type: "hello_ack", deviceId: "test-device", slug: "test-device" }));
+        if (connection === 2) {
+          heartbeat = setInterval(() => socket.send(JSON.stringify({ type: "ping" })), 30);
+        }
+      }
+      if (connection === 2 && message.type === "pong") secondRegistered.resolve();
+    });
+  });
+  const running = runConnection({
+    config: { url: `http://127.0.0.1:${address.port}`, token: "test-token", slug: "test-device", deviceId: "test-device" },
+    root: process.cwd(), name: "test", allowShell: false, allowKernel: false,
+    version: "0.1.7", log() {}, packs: [], receiveTimeoutMs: 180, signal: abort.signal
+  });
+  try {
+    expect(await firstClosed.promise).toBe(1006);
+    await secondRegistered.promise;
+    await delay(410);
+    expect(connections).toBe(2);
+  } finally {
+    clearInterval(heartbeat);
+    abort.abort();
+    for (const socket of server.clients) socket.terminate();
+    await running;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 7000);

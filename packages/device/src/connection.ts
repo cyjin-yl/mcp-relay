@@ -35,6 +35,8 @@ export type ConnectionOptions = {
   control?: ConnectionControl;
   startPaused?: boolean;
   signal?: AbortSignal;
+  /** Override the receive deadline for local tests. */
+  receiveTimeoutMs?: number;
 };
 
 type DeviceMessage =
@@ -161,6 +163,20 @@ export async function runConnection(options: ConnectionOptions): Promise<number>
         handshakeTimeout: 15000,
         maxPayload: 1024 * 1024
       });
+      // The server sends an application heartbeat every 25 seconds. A half-open
+      // socket can remain OPEN locally without delivering messages or close.
+      const receiveTimeoutMs = options.receiveTimeoutMs ?? 90_000;
+      let receiveTimer: ReturnType<typeof setTimeout> | undefined;
+      const armReceiveDeadline = () => {
+        clearTimeout(receiveTimer);
+        receiveTimer = setTimeout(() => {
+          options.log(transport.authenticated
+            ? "relay receive deadline expired; reconnecting"
+            : "relay registration deadline expired; reconnecting");
+          ws.terminate();
+        }, receiveTimeoutMs);
+        receiveTimer.unref();
+      };
       stopCurrentSession = () => {
         invalidateTransport();
         if (ws.readyState === WebSocket.OPEN) {
@@ -211,7 +227,7 @@ export async function runConnection(options: ConnectionOptions): Promise<number>
       };
 
       ws.on("open", () => {
-        attempt = 0;
+        armReceiveDeadline();
         options.log(`connected as ${options.config.slug}`);
         void send({
           type: "hello", protocol: 1,
@@ -233,7 +249,9 @@ export async function runConnection(options: ConnectionOptions): Promise<number>
         let message: DeviceMessage;
         try { message = JSON.parse(raw.toString()) as DeviceMessage; }
         catch { return; }
+        if (!message || typeof message.type !== "string") return;
         lastServerMessageAt = Date.now();
+        if (transport.authenticated) armReceiveDeadline();
         if (message.type === "workspace_revoke" && typeof message.ownerKey === "string") {
           for (const pack of options.packs) void pack.revokeWorkspaceOwner?.(message.ownerKey).catch(() => { options.log("workspace revocation is pending local watchdog recovery"); });
           return;
@@ -247,6 +265,8 @@ export async function runConnection(options: ConnectionOptions): Promise<number>
             return;
           }
           transport.authenticated = true;
+          attempt = 0;
+          armReceiveDeadline();
           options.log(`relay registered device ${message.slug}`);
           options.control?.send({ type: "relay:ready", version: options.version, slug: message.slug });
           return;
@@ -304,6 +324,7 @@ export async function runConnection(options: ConnectionOptions): Promise<number>
       });
 
       const outcome = await promise;
+      clearTimeout(receiveTimer);
       invalidateTransport();
       stopCurrentSession = undefined;
       cancelSessionCalls();
