@@ -1,0 +1,114 @@
+name: Frozen npm archive verification
+
+on:
+  push:
+    branches: [main, 'fix/frozen-npm-verifier']
+    paths:
+      - '.github/workflows/frozen-npm-verifier.yml'
+      - '.github/workflows/npm-publish.yml'
+      - '.github/workflows/npm-readback.yml'
+      - 'scripts/verify-frozen-npm.py'
+      - 'scripts/test-verify-frozen-npm.py'
+      - 'scripts/test-frozen-npm-preflight.py'
+      - 'scripts/test-frozen-npm-readback.py'
+  pull_request:
+    paths:
+      - '.github/workflows/frozen-npm-verifier.yml'
+      - '.github/workflows/npm-publish.yml'
+      - '.github/workflows/npm-readback.yml'
+      - 'scripts/verify-frozen-npm.py'
+      - 'scripts/test-verify-frozen-npm.py'
+      - 'scripts/test-frozen-npm-preflight.py'
+      - 'scripts/test-frozen-npm-readback.py'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-verify-frozen-npm.py
+
+      - name: Check publisher YAML, permission boundaries and shell syntax (no dispatch)
+        run: |
+          ruby -ryaml -ropen3 <<'RUBY'
+          w = YAML.safe_load(File.read('.github/workflows/npm-publish.yml'))
+          def check(condition, message)
+            abort(message) unless condition
+          end
+          events = w['on'] || w[true]
+          check(events.keys == ['workflow_dispatch'], 'publisher must be manual only')
+          check(events['workflow_dispatch']['inputs']['dry_run']['default'] == true, 'dry run must be default')
+          check(w['permissions'] == {}, 'no global permissions')
+          check(w['concurrency']['cancel-in-progress'] == false, 'do not cancel an active publication')
+          jobs = w.fetch('jobs')
+          check(jobs.keys.sort == %w[publish readback verify], 'unexpected publisher jobs')
+          check(jobs['verify']['permissions'] == {'contents'=>'read', 'actions'=>'read'}, 'verify must be read-only')
+          check(jobs['publish']['permissions'] == {'actions'=>'read', 'id-token'=>'write'}, 'OIDC confined to publisher')
+          check(jobs['readback']['permissions'] == {'contents'=>'read'}, 'readback must be read-only')
+          check(jobs['publish']['needs'] == 'verify', 'verification must precede publication')
+          check(jobs['readback']['needs'].sort == %w[publish verify], 'readback dependency mismatch')
+          recovery = YAML.safe_load(File.read('.github/workflows/npm-readback.yml'))
+          recovery_events = recovery['on'] || recovery[true]
+          check(recovery_events.keys.sort == %w[workflow_call workflow_dispatch], 'recovery must only run manually or by explicit call')
+          check(recovery['permissions'] == {'contents'=>'read'}, 'recovery is read-only')
+          check(w['run-name'] == 'npm-publish ' + '$' + '{{ inputs.version }}' + ' ' + '$' + '{{ inputs.expected_archive_sha256 }}' + ' ' + "$" + "{{ inputs.dry_run && 'dry-run' || 'publish' }}", 'publish run identity must distinguish dry run and bind version/archive')
+          check(recovery['run-name'] == 'npm-readback ' + '$' + '{{ inputs.version }}' + ' ' + '$' + '{{ inputs.expected_archive_sha256 }}', 'recovery run identity must bind the same version/archive')
+          check(recovery['jobs'].keys == ['readback'], 'recovery must have exactly one read-only job')
+          readback = recovery['jobs']['readback']
+          check(readback['permissions'] == {'contents'=>'read'}, 'recovery job is read-only')
+          check(readback['if'].include?("github.ref == 'refs/heads/main'") && readback['if'].include?("github.repository == 'cyjin-yl/mcp-relay'"), 'recovery must run trusted main')
+          check(readback['timeout-minutes'] * 60 >= 10 * 3 * 15 + 9 * 20 + 120, 'readback timeout must cover retry budget and setup margin')
+          check(jobs['readback']['uses'] == './.github/workflows/npm-readback.yml', 'normal and recovery readback must share the same implementation')
+          pins = %w[version expected_archive_bytes expected_archive_sha256 expected_archive_sri expected_bundle_sha256 expected_notice_sha256].sort
+          recovery_events.each_value do |event|
+            check(event.keys == ['inputs'] && event['inputs'].keys.sort == pins, 'recovery pin contract mismatch')
+            check(event['inputs'].values.all? {|pin| pin['required'] == true && pin['type'] == 'string'}, 'all recovery pins must be required strings')
+          end
+          check(jobs['readback']['with'].keys.sort == pins, 'caller pin contract mismatch')
+          pins.each do |pin|
+            check(jobs['readback']['with'][pin] == '$' + '{{ inputs.' + pin + ' }}', 'caller must pass accepted pins unchanged')
+          end
+          check(!jobs['readback'].key?('secrets') && !recovery.to_s.include?('id-token'), 'recovery cannot inherit secrets or OIDC')
+          recovery_run = readback.fetch('steps').filter_map {|step| step['run']}.join("\n")
+          check(!recovery_run.match?(/npm\s+(publish|dist-tag|install|ci|pack|run)\b/) && !recovery_run.include?('PUT'), 'recovery cannot publish or modify registry')
+          jobs = jobs.merge('independent-readback' => readback)
+          %w[verify publish].each do |key|
+            condition = jobs[key].fetch('if')
+            check(condition.include?("github.ref == 'refs/heads/main'") && condition.include?('github.run_attempt == 1'), "missing main/attempt gate in #{key}")
+          end
+          check(jobs['publish']['if'].include?('!inputs.dry_run'), 'dry run must not request OIDC')
+          publisher_steps = jobs['publish']['steps']
+          check(publisher_steps.none? {|s| s.fetch('uses','').start_with?('actions/checkout@')}, 'publisher must not checkout project code')
+          publish_run = publisher_steps.filter_map {|s| s['run']}.join("\n")
+          check(publish_run.scan(/^npm publish /).size == 1, 'expected exactly one publish command')
+          check(publish_run.include?('npm publish ./release.tgz --registry https://registry.npmjs.org --access public --tag latest --ignore-scripts --fetch-retries=0'), 'publish must use exact archive, fixed registry and no retries/scripts')
+          check(!publish_run.match?(/npm (ci|install|pack|run)\b/), 'publisher must not rebuild or install dependencies')
+          jobs.each do |name, job|
+            job.fetch('steps', []).each do |step|
+              script = step['run']
+              next unless script
+              check(!script.include?('$' + '{{ inputs.'), "input directly interpolated into shell in #{name}")
+              _, stderr, status = Open3.capture3('bash', '-n', stdin_data: script)
+              check(status.success?, "invalid shell syntax in #{name}: #{stderr}")
+            end
+          end
+          puts 'Publisher policy and shell syntax checks passed'
+          RUBY
+
+      - name: Exercise exact draft preflight against hermetic fake registry and publisher
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'w = YAML.safe_load(File.read(".github/workflows/npm-publish.yml")); puts w.fetch("jobs").fetch("publish").fetch("steps").find {|s| s["name"] == "Refuse existing version or backwards latest before one PUT"}.fetch("run")' > "$RUNNER_TEMP/preflight.sh"
+          python3 scripts/test-frozen-npm-preflight.py "$RUNNER_TEMP/preflight.sh"
+
+      - name: Exercise exact independent readback against hermetic registry fixtures
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'w = YAML.safe_load(File.read(".github/workflows/npm-readback.yml")); puts w.fetch("jobs").fetch("readback").fetch("steps").find {|s| s["name"] == "Independently read the public registry; never retry publication"}.fetch("run")' > "$RUNNER_TEMP/readback.sh"
+          python3 scripts/test-frozen-npm-readback.py "$RUNNER_TEMP/readback.sh"

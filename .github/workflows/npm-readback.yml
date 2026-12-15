@@ -1,0 +1,119 @@
+name: Independently verify published npm archive
+run-name: "npm-readback ${{ inputs.version }} ${{ inputs.expected_archive_sha256 }}"
+
+# A recovery path for an already recorded publication transaction.
+# Copy exact accepted pins from the existing durable transaction, never from
+# the currently visible registry. This workflow cannot publish or reset it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact stable package version
+        required: true
+        type: string
+      expected_archive_bytes:
+        description: Frozen tgz byte count
+        required: true
+        type: string
+      expected_archive_sha256:
+        description: Frozen tgz SHA256
+        required: true
+        type: string
+      expected_archive_sri:
+        description: Frozen tgz SHA512 SRI
+        required: true
+        type: string
+      expected_bundle_sha256:
+        description: Frozen CLI SHA256
+        required: true
+        type: string
+      expected_notice_sha256:
+        description: Frozen Windows NOTICE SHA256
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: Exact stable package version
+        required: true
+        type: string
+      expected_archive_bytes:
+        description: Frozen tgz byte count
+        required: true
+        type: string
+      expected_archive_sha256:
+        description: Frozen tgz SHA256
+        required: true
+        type: string
+      expected_archive_sri:
+        description: Frozen tgz SHA512 SRI
+        required: true
+        type: string
+      expected_bundle_sha256:
+        description: Frozen CLI SHA256
+        required: true
+        type: string
+      expected_notice_sha256:
+        description: Frozen Windows NOTICE SHA256
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  readback:
+    if: github.repository == 'cyjin-yl/mcp-relay' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Ten attempts can consume 630s (3 x 15s curl, 9 x 20s sleeps).
+    # Leave room for checkout and the final local verification.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCHIVE_BYTES: ${{ inputs.expected_archive_bytes }}
+      ARCHIVE_SHA: ${{ inputs.expected_archive_sha256 }}
+      ARCHIVE_SRI: ${{ inputs.expected_archive_sri }}
+      CLI_SHA: ${{ inputs.expected_bundle_sha256 }}
+      NOTICE_SHA: ${{ inputs.expected_notice_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Independently read the public registry; never retry publication
+        run: |
+          set -euo pipefail
+          # Reject malformed recovery inputs before contacting the registry.
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,7}$ ]]
+          (( ARCHIVE_BYTES <= 16 * 1024 * 1024 ))
+          for digest in "$ARCHIVE_SHA" "$CLI_SHA" "$NOTICE_SHA"; do
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          done
+          [[ "$ARCHIVE_SRI" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]
+          cd "$RUNNER_TEMP"
+          tarball="https://registry.npmjs.org/@cyjin/mcp-relay/-/mcp-relay-$VERSION.tgz"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl --fail --silent --show-error --proto '=https' --max-time 15 "https://registry.npmjs.org/@cyjin%2Fmcp-relay/$VERSION" -o exact.json &&
+               curl --fail --silent --show-error --proto '=https' --max-time 15 'https://registry.npmjs.org/-/package/@cyjin%2Fmcp-relay/dist-tags' -o tags.json &&
+               curl --fail --silent --show-error --proto '=https' --max-time 15 --max-filesize "$ARCHIVE_BYTES" "$tarball" -o published.tgz; then
+              break
+            fi
+            test "$attempt" != 10
+            sleep 20
+          done
+          python3 - <<'PY'
+          import json, os
+          exact = json.load(open("exact.json"))
+          version = os.environ["VERSION"]
+          assert exact["name"] == "@cyjin/mcp-relay" and exact["version"] == version
+          assert exact["dist"]["integrity"] == os.environ["ARCHIVE_SRI"]
+          assert exact["dist"]["tarball"] == "https://registry.npmjs.org/@cyjin/mcp-relay/-/mcp-relay-" + version + ".tgz"
+          assert json.load(open("tags.json"))["latest"] == version
+          PY
+          python3 "$GITHUB_WORKSPACE/scripts/verify-frozen-npm.py" published.tgz \
+            --version "$VERSION" --archive-bytes "$ARCHIVE_BYTES" \
+            --archive-sha256 "$ARCHIVE_SHA" --archive-sri "$ARCHIVE_SRI" \
+            --cli-sha256 "$CLI_SHA" --notice-sha256 "$NOTICE_SHA"
